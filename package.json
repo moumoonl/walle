@@ -1,0 +1,27 @@
+{
+  "name": "walle",
+  "version": "0.1.0",
+  "description": "围绕长期目标自主分工、验证经验和演化协作规则的多 Agent 组织框架",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moumoonl/walle.git"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "test": "node --test walle.test.ts test/*.test.ts",
+    "demo": "node demo-agent.ts",
+    "demo:parallel": "node demo-parallel.ts",
+    "live:deepseek": "node examples/deepseek-live/start.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "quickjs-emscripten": "0.32.0"
+  }
+}

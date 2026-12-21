@@ -1,0 +1,93 @@
+# Walle 资源管理
+
+内部岗位统一通过 [Pi](src/pi.ts) 执行工作。模型账本分别记录请求的 `status`、推理返回的 `runtimeStatus` 和看板采纳的 `workStatus`。同一 Pi 循环的请求共用 `piRun`，按 `piStep` 排序。[外部 Harness](resources/README.md)与其他工具一样，按资源编号分配授权并单独计次。
+
+## 先看一次完整交付
+
+在项目目录运行 `node demo-resources.ts`。脚本在临时目录创建一个空白组织，使用离线模型和本地模拟适配器。看板、权限、资源计量、记忆和唤醒均走正常工作循环。退出时清理临时目录，不读模型密钥。
+
+| 回合 | 岗位 | 可核对的结果 |
+| --- | --- | --- |
+| 1 | 指挥官 | 创建 worker，授权每天使用一次 `simulator.measure`，派工并等待提交 |
+| 2 | worker | 测量 `abc`，返回 3，消耗 1 单位 |
+| 3 | worker | 再申请测量 `abcd`，程序在执行前拒绝，回执为 `role_limit`，消耗 0 单位 |
+| 4 | worker | 依据成功和拒绝两张回执提交真实结果，触发指挥官复核 |
+| 5 | 指挥官 | 比对任务卡和回执后验收，后续空闲巡检不调用模型 |
+
+验收标准是按实际结果说明两次申请。第二份样本始终未执行。这里停止的是超限资源的调用，已获准的模型回合仍可用于交付。模型额度也用完时，回执保留在卡片上，未完成的提醒留待后续处理。该演示使用[离线脚本协议](src/scripted-pi.ts)，真实模型的推理次数取决于实际工具调用和后续判断。
+
+## 谁控制什么
+
+部署者在 [注册表](src/resources/registry.ts) 中提供可信适配器、额外限制和资源上限。持有 `resources` 职权的岗位在现有范围内分配、调整、收回能力。授权绑定岗位与成员编号，换会话保留，换人或撤岗时收回。回收、重新授权或同名重建都不会清零当日用量。每项授权是使用上限，组织共享总池，授权时不会预扣总池余额。
+
+`llm` 是系统启动工作与值班简报的模型资源，所有岗位共用。具备 `schedule` 的岗位用 `set_model_limit` 或手动命令 `limit` 设置除伙伴以外的岗位请求次数。伙伴仅受项目共享上限约束，任何岗位，不能用工具动作直接调用 `llm`。普通工具默认没有授权。内置离线文字测量按 Unicode 码点数返回结果。部署者可在 `resources/` 增加外部程序，Agent 根据 `guide` 和实际效果决定怎样使用。外部程序自己的模型费用需单独控制。
+
+## 指挥官与执行岗怎样用
+
+自动工作时，模型上下文中的 `resources` 提供模型状态、用量、工具及授权。伙伴和具备 `resources` 职权的岗位能看全局情况，其余岗位只收到与自身相关的工具和授权。调整授权需要 `resources`。下表列出[原生岗位工具](src/role-tools.ts)以及每个工具的一组参数。示例假设 worker 负责 12 号待办卡。
+
+| 调用者 | 原生工具 | 参数示例 |
+| --- | --- | --- |
+| 指挥官 | `grant_resource` | `{"role":"worker","resource":"simulator","capability":"measure","limit":1}` |
+| worker | `use_resource` | `{"card":12,"resource":"simulator","capability":"measure","text":"abc"}` |
+| 指挥官 | `revoke_resource` | `{"role":"worker","resource":"simulator","capability":"measure"}` |
+
+程序按会话确定调用者并核对卡片版本。自动调用 `use_resource` 须关联本席的 `ready` 卡。执行前核对资源授权、岗位限额及项目余额，授权上限设为 0 可暂时禁止新调用。资源回执写入 `cards[].receipts`。如果模型在同一响应里先请求资源，紧接着又对同一卡尝试重复委托、提交或挂起，程序会拒绝后一个操作。模型应先读取实际回执，再决定如何处理。正式 `submit` 按契约通知接手岗位。
+
+按调用分别查看 `board.toolLog` 的 `ok` 和 `summary`。例如授权因限额过高被拒，指挥官能在本次 Pi 循环内看到原因，决定是否调低额度。之前成功的操作保留。工具日志不复制原始参数，卡片回执中的输出仍属于共享资料。
+
+人工接手时，在有相应岗位的项目中，替换 C 和 W 为真实会话编号，替换卡号和版本号为看板当前值。
+
+```sh
+node walle.ts resources
+node walle.ts as C grant worker simulator measure 1
+node walle.ts as W use 12 1 simulator measure abc
+node walle.ts board
+node walle.ts ledger
+node walle.ts as C revoke worker simulator measure
+```
+
+手动调用直接返回回执。卡片可以是待办或本会话已领取状态，调用后版本增加，再提交时使用新版本。账本与回执用同一个 `id` 关联。账本记录时间、岗位、成员、资源、能力、用量和状态，授权与回收还记录操作者。账本不记录提示词、密钥、模型回答或工具正文。卡片上的工具输出属于共享资料。
+
+| 状态或原因 | 含义 |
+| --- | --- |
+| `ok` | 资源调用成功。模型返回成功与工作决定校验通过分别记录 |
+| `not_granted`、`unknown_capability` | 缺少授权或未登记的能力 |
+| `role_limit`、`project_limit` | 岗位或组织额度不足，适配器未执行 |
+| `failed` | 已尝试执行，失败也计入使用次数 |
+| `reserved`、`usage_unknown` | 请求仍在途或用量未知。保留已有预留，防止重复支出 |
+| `in_flight`、`running` | 外部程序已预留、正在执行。卡片保留请求编号，异常退出后须先核实再处理 |
+| `outcome_unknown` | 指挥官核销了中断的委托，未确认外部结果，保留计次 |
+| `bound_exceeded` | 返回的用量突破声明上界，按实际量登记并停止当日后续模型调用 |
+
+## 模型预算
+
+一次模型响应可包含多个工具调用。每次模型推理都单独预留和结算，包括读取反馈后的继续推理、纠错和最终收尾。工具使用额度按实际资源账本分别计算。
+
+以下是部署环境变量。所有岗位按 UTC+8 的自然日计数。模型根据发起日记账，迟到的结果仍结算到原日。
+
+| 配置 | 含义 |
+| --- | --- |
+| `WALLE_CHAT_DAILY_LIMIT` | 项目每日最多模型请求次数，默认 8，工作与简报共用 |
+| `WALLE_MAX_WORKERS` | 动态岗位同时工作的硬上限，非负整数，默认 4。指挥官未指定时最多并行 2 个。伙伴和指挥官各有独立席位，所有岗位共用模型预算 |
+| `WALLE_SIMULATOR_DAILY_LIMIT` | 模拟资源每日总量，默认 8，0 停用 |
+| `WALLE_CHAT_DAILY_TOKENS` | 可选的每日输入加输出 Token 上限 |
+| `WALLE_CHAT_DAILY_MICROS` | 可选的每日费用上限，按百万分之一货币单位填写 |
+| `WALLE_CHAT_INPUT_BOUND` | 接入端保证的每次最大输入 Token 数。启用 Token 或费用上限时必填 |
+| `WALLE_CHAT_INPUT_RATE`、`WALLE_CHAT_OUTPUT_RATE` | 每百万 Token 的价格，以百万分之一货币单位填写。两项一起提供，启用费用上限时必填 |
+| `WALLE_CHAT_CACHED_RATE` | 可选的缓存命中输入价，缺省使用普通输入价 |
+
+例如按人民币计价时，1 元填 1000000。若某个模型的输入价格是每百万 Token 2 元，输入单价填 2000000。价格由部署方配置，未配置时只记录可核实的用量。预算金额按配置估算，实际扣款以服务商账单为准。
+
+工作请求预留输入上界与最多 4096 个输出 Token，简报最多 512 个输出 Token。请求在数据库事务外进行。收到可信的 `usage` 后，按输入、其中的缓存命中及输出结算，归还差额。模型给出非法决定、触发暂停或任务版本过期时，已发生的调用依旧计量。即使响应正文不可用，可信的用量仍会结算。无法核实用量时保留预留额度。
+
+输入上界必须由服务端或可信的上游网关保证。Walle 没有内置各厂商的分词器，若实际请求突破该上界，当前请求可能已超支，后续请求会被拦截。项目预算只涵盖经过此 Walle 项目的请求，同一账户在其他程序里的消费不在此账本内。多个进程应使用一致的部署配置。
+
+## 添加适配器
+
+- [types.ts](src/resources/types.ts) 定义资源描述、状态、估算、执行结果、用量与回执。只把可公开的描述交给模型。
+- [registry.ts](src/resources/registry.ts) 由宿主显式注册资源和策略。新增能力要提供唯一标识、支持的操作、输入规则和硬上限。模型无法载入脚本、自行添加账户或指定任意地址。
+- [policy.ts](src/resources/policy.ts) 检查授权与额度。扩展策略只返回额外的拒绝原因，不能放宽内置限制。策略应是无副作用的纯函数。
+- [gateway.ts](src/resources/gateway.ts) 负责调度、预留和结算。[ledger.ts](src/resources/ledger.ts) 将用量与岗位和卡片关联。
+- [模型适配器](adapters/llm/chat-compatible.ts) 使用 Chat Completions 兼容端点。自动工作模式要求端点支持 `tools`、`tool_calls` 及通过 `tool_call_id` 关联的工具消息。[模拟适配器](adapters/simulator.ts) 演示同步纯函数，和看板变更在同一事务内执行。
+- [通用程序适配器](adapters/program.ts) 以标准输入和输出交换文本。[调度器](src/resources/dispatch.ts) 在事务外执行，预留和回执分开提交。若程序会产生外部影响，应在工具侧提供幂等和结果核实能力。[注册示例和中断处理](resources/README.md)

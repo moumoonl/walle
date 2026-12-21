@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Walle · 试用验收</title>
+<style>
+:root{color-scheme:light;--ink:#172e2b;--muted:#596d6a;--line:#dfe7e3;--wash:#f1f6f3;
+  --teal:#006553;--sea:#ddf3e8;--red:#973b2d;font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink)}
+*{box-sizing:border-box}
+body,h1,h2,p,form{margin:0}
+body{background:#f5f7f4;min-height:100vh}
+body.intro{background:radial-gradient(#cfdcd6 0.7px,transparent 0.85px) 0 0 / 18px 18px,#f4f7f4}
+[hidden]{display:none!important}
+input,textarea,button{font:inherit;color:inherit}
+button{cursor:pointer;border:none;background:transparent;border-radius:10px;padding:9px 15px;font-weight:600;transition:background 130ms}
+button:not(:disabled):hover{background:#f1f5f2}
+button:disabled{cursor:default;opacity:.6}
+button:focus-visible,summary:focus-visible{outline:3px solid #51a994;outline-offset:3px}
+input,textarea{min-width:0;background:white;width:100%;border:1px solid #bdcec7;border-radius:10px;padding:12px 14px;outline:none;font-size:16px}
+input:focus,textarea:focus{border-color:#359280;box-shadow:0 0 0 3px #009a7a18}
+button.main{background:var(--teal);color:white}
+button.main:not(:disabled):hover{background:#004f43}
+svg{flex:none;display:block}
+.row,.brand,.badge{display:flex;align-items:center;gap:10px}
+.row{justify-content:space-between}
+.brand{font-size:22px;font-weight:700;letter-spacing:-.8px}
+.brand small{font-size:14px;color:var(--muted);font-weight:500;letter-spacing:0;border-left:1px solid #cbd7d1;padding-left:12px;margin-left:3px}
+header{padding:17px max(4vw,18px);border-bottom:1px solid var(--line);background:white}
+.badge{padding:4px 11px;border-radius:20px;background:var(--wash);color:var(--muted);font-size:12px;gap:6px;white-space:nowrap}
+.badge:before,.dot:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+[data-state="active"],[data-state="running"],[data-state="ok"],[data-state="done"]{color:var(--teal);background:var(--sea)}
+[data-state="failed"],[data-state="denied"],[data-state="declined"]{color:var(--red);background:#fff0e9}
+[data-state^="waiting"],[data-state="review"],[data-state="limited"]{color:#815b10;background:#fff2d8}
+.panel{border:1px solid var(--line);border-radius:18px;background:white;overflow:hidden}
+#entry{width:min(505px,calc(100% - 30px));margin:clamp(22px,8vh,110px) auto;box-shadow:0 18px 60px #193a2c0c,0 4px 10px #193a2c05}
+.introhead{padding:26px 32px;background:linear-gradient(115deg,#f4fcf7,#e2f3eb);border-bottom:1px solid #d6e8df}
+.eyebrow{font-size:12px;font-weight:650;letter-spacing:2px;color:var(--teal)}
+h1{font-size:clamp(21px,4vw,26px);line-height:1.4;margin:12px 0 9px;letter-spacing:-.6px}
+.introhead p,.muted{color:var(--muted);font-size:14px}
+#login{padding:25px 32px 28px}
+label{font-weight:650;font-size:14px}
+#key{margin:8px 0 10px}
+#login button{width:100%;margin-top:20px;display:flex;gap:10px;align-items:center;justify-content:center;padding:12px}
+.terms{font-size:13px;line-height:1.75;color:var(--muted);margin-top:16px;padding-top:15px;border-top:1px solid var(--line)}
+.meta{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+#login .meta{display:flex;align-items:center;gap:5px}
+.notice{white-space:pre-wrap;overflow-wrap:anywhere;padding:11px 14px;background:#fff3ed;color:var(--red);font-size:14px;border:1px solid #f0d7cc;border-radius:10px}
+#notice{width:min(1160px,94%);margin:12px auto 0}
+.intro #notice{max-width:505px}
+#stop{font-size:13px;color:var(--red);border:1px solid #e2cfc9;padding:5px 11px}
+#stop:hover{background:#fff5ef}
+#live{max-width:1200px;margin:0 auto;padding:20px}
+#bar{flex-wrap:wrap;gap:6px;margin:0 0 15px}
+#bar .metrics{display:flex;gap:16px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;flex-wrap:wrap}
+#columns{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr);gap:16px;align-items:start}
+.chat{display:flex;flex-direction:column;position:sticky;top:15px;height:calc(100dvh - 155px);min-height:420px}
+.panelhead{padding:16px 20px;border-bottom:1px solid var(--line)}
+h2{font-size:16px;font-weight:650}
+#messages{flex:1;overflow-y:auto;padding:18px 20px;scrollbar-width:thin}
+.message{display:flex;flex-direction:column;align-items:flex-start;margin:0 0 18px;gap:5px}
+.mine{align-items:flex-end}
+.bubble{background:var(--wash);border-radius:3px 14px 14px;padding:11px 15px;max-width:95%;line-height:1.75;font-size:15px}
+.mine .bubble{background:var(--teal);color:white;border-radius:14px 3px 14px 14px}
+.bubble,.copy{white-space:pre-wrap;overflow-wrap:anywhere}
+#composer{padding:15px 18px;border-top:1px solid var(--line)}
+textarea{display:block;min-height:72px;max-height:170px;resize:vertical;margin-bottom:10px}
+#send{min-width:82px;padding:7px 15px}
+aside{display:grid;gap:13px;min-width:0}
+aside .panel{padding:16px 18px}
+details>summary{cursor:pointer;font-weight:650;font-size:14px;overflow-wrap:anywhere}
+details .copy{font-size:13px;color:var(--muted);margin-top:7px}
+.line{padding:11px 0;border-bottom:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.line:last-child{border:none;padding-bottom:2px}
+.line .row{align-items:baseline}
+.line .badge{flex:none}
+.line .badge:before{display:none}
+.line .copy{margin-top:4px}
+#events,#tools{max-height:360px;overflow-y:auto;padding-right:3px;scrollbar-width:thin}
+#events .copy,#tools .copy{font-size:13px}
+#tools .line{border:0;padding:10px 0 6px 18px;position:relative}
+#tools .line:before{content:"";position:absolute;left:4px;top:21px;bottom:-22px;width:1px;background:var(--line)}
+#tools .line:last-child:before{display:none}
+#tools .line:after{content:"";position:absolute;left:0;top:19px;width:9px;height:9px;border-radius:50%;background:var(--teal)}
+#tools .line.rejected:after{background:var(--red)}
+#tools .line.rejected .copy{color:var(--red)}
+#tools .meta{display:block;margin-top:3px;overflow-wrap:anywhere}
+.empty{font-size:13px;color:var(--muted);padding:12px 0}
+#warning{font-size:13px;color:var(--red);margin-bottom:6px}
+@media(max-width:810px){
+  #columns{grid-template-columns:minmax(0,1fr)}
+  .chat{position:static;min-height:395px;height:66dvh}
+  #live{padding:14px}
+  #messages{padding:14px}
+  header{padding:12px 14px}
+  #bar .metrics{gap:8px 15px}
+}
+@media(max-width:520px){
+  #login,.introhead{padding:21px}
+  .brand{font-size:19px}
+  .brand small{display:none}
+  .panelhead,#composer{padding:12px 14px}
+  #bar .metrics{font-size:12px}
+  .bubble{font-size:14px}
+}
+</style>
+</head>
+<body class="intro">
+<header class="row">
+  <div class="brand">
+    <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#006553"/><path d="M7 12l5 13 6-11 6 11 5-13" fill="none" stroke="white" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="18" cy="7.6" r="2" fill="#9be3ba"/></svg>
+    Walle <small>试用验收</small>
+  </div>
+  <div class="row"><span id="phase" class="badge">正在连接</span><button id="stop" hidden>结束验收</button></div>
+</header>
+<div class="notice" id="notice" role="alert" hidden></div>
+<main id="entry" class="panel">
+  <div class="introhead">
+    <div class="eyebrow">WALLE　/　Pi 原生工具协作</div>
+    <h1>新版本可以交给首批用户了吗？</h1>
+    <p>指挥官将自主拆分任务、组建团队和分配资源。团队会运行回归测试，实测新模板并给出试用建议。过程中你可以随时问伙伴。</p>
+  </div>
+  <form id="login" autocomplete="off">
+    <div class="row"><label for="key">DeepSeek API Key</label><span class="meta model">deepseek-flash</span></div>
+    <input type="password" id="key" aria-label="DeepSeek API Key" maxlength="500" placeholder="在这里粘贴密钥" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <p class="meta">
+      <svg width="14" height="14" viewBox="0 0 18 18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.4" d="M5 8V5a4 4 0 0 1 8 0v3M4 8h10v8H4zM9 11v2"/></svg>
+      密钥仅在本次运行内存中使用，不写入项目文件。
+    </p>
+    <label for="question">并行时问伙伴 · 可选</label>
+    <input id="question" maxlength="2000" autocomplete="off" placeholder="例如，两个岗位各自拿到了什么资源？">
+    <p class="meta">两个执行岗同时工作时发送一次。留空不发送。</p>
+    <button type="submit" class="main" id="start" disabled>开始验收
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <p class="terms">将消耗真实 API 额度，本次最多 <b id="limit">24</b> 次模型请求。空白模板中的组织说明、验收任务、执行回执和你发送的消息将提交给 DeepSeek。请勿在对话中输入密钥或客户资料。</p>
+  </form>
+</main>
+<main id="live" hidden>
+  <div id="bar" class="row">
+    <div class="metrics"><span class="model">deepseek-flash</span><span id="requests"></span><span id="tokens"></span></div>
+  </div>
+  <div id="columns">
+    <section class="panel chat">
+      <div class="panelhead row"><h2>与伙伴对话</h2><span id="partner" class="badge">等待接单</span></div>
+      <div id="messages" role="log" aria-live="polite" aria-label="与伙伴的消息"></div>
+      <p class="meta" id="queued" hidden>已预留问题，等待两个执行岗同时工作。</p>
+      <form id="composer">
+        <p id="warning" role="alert" hidden></p>
+        <textarea id="text" rows="2" maxlength="2000" aria-label="给伙伴的消息" placeholder="问问伙伴，哪些结论已经有了实测依据？"></textarea>
+        <div class="row"><span class="meta">回车发送 · Shift + 回车换行</span><button id="send" type="submit" class="main">发送</button></div>
+      </form>
+    </section>
+    <aside>
+      <section class="panel"><div class="row"><h2>团队状态</h2><span class="meta" id="parallel"></span></div><div id="agents"></div></section>
+      <section class="panel"><h2>交接核对</h2><p class="copy" id="delivery"></p></section>
+      <section class="panel"><details><summary>上下文与 Token 用量</summary>
+        <p class="copy" id="usage"></p><div id="byRole"></div>
+        <p class="meta">分区按字符统计，Token 取自模型。缓存命中已包含在输入中。</p>
+      </details></section>
+      <section class="panel"><div class="row"><h2>Pi 工具调用</h2><span class="meta" id="toolCounts"></span></div>
+        <div id="tools" tabindex="0" aria-label="工具反馈，最新记录在前"></div>
+      </section>
+      <section class="panel"><details><summary>查看验收目标</summary><p class="copy" id="goal"></p></details></section>
+      <section class="panel"><h2>工作看板</h2><div id="cards"></div></section>
+      <section class="panel"><h2>执行回执</h2><div id="receipts"></div></section>
+      <section class="panel" id="failurePanel" hidden><h2>模型请求失败记录</h2><div id="failures"></div></section>
+      <section class="panel"><h2>活动记录</h2><div id="events"></div></section>
+    </aside>
+  </div>
+</main>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const labels = {
+  ready:'待接入', connecting:'连接中', active:'运行中', ended:'已结束',
+  idle:'空闲', running:'工作中', manual:'人工接手', queued:'已排队', expired:'会话已过期',
+  suspended:'已暂停', stopped:'已停止', paused:'已暂停', waiting_resource:'等待回执',
+  waiting_slot:'等待名额', limited:'额度受限', failed:'失败', ok:'成功', denied:'已拒绝',
+  review:'待验收', suggested:'待决策', waiting:'挂起', done:'已完成', declined:'未采纳'
+}
+const label = key => Object.hasOwn(labels,key) ? labels[key] : key
+const role = r => r === 'partner' ? '伙伴' : r === 'commander' ? '指挥官' : r
+const time = at => at ? new Date(at).toLocaleTimeString('zh-CN',{hour12:false}) : ''
+function el(tag,cls,text){
+  const item=document.createElement(tag)
+  if(cls) item.className=cls
+  if(text!==undefined) item.textContent=text
+  return item
+}
+function badge(item,key,desc){
+  item.dataset.state=key
+  item.textContent=desc||label(key)
+  return item
+}
+function alertLine(id,text){
+  $(id).textContent=text||''
+  $(id).hidden=!text
+}
+function listing(id,rows,empty,build){
+  const parent=$(id)
+  const signature=JSON.stringify(rows)
+  if(parent.signature===signature) return
+  parent.signature=signature
+  const follow=parent.scrollHeight-parent.clientHeight-parent.scrollTop<80
+  parent.replaceChildren(...(rows.length?rows.map(build):[el('p','empty',empty)]))
+  if(id==='messages' && follow) parent.scrollTop=parent.scrollHeight
+}
+function row(title,marker,detail){
+  const line=el('div','line')
+  const h=el('div','row')
+  h.append(el('span','',title),marker)
+  line.append(h)
+  if(detail) line.append(el('p','copy',detail))
+  return line
+}
+let phase='',sending=false,starting=false,stopping=false,online=false,requestError='',serviceError='',revision=0
+function controls(){
+  const connect=phase==='connecting'||starting
+  $('key').disabled=connect
+  $('question').disabled=connect
+  $('start').disabled=connect||!online||phase!=='ready'
+  $('start').firstChild.textContent=connect?'正在连接…':'开始验收'
+  $('stop').hidden=phase!=='active'
+  $('stop').disabled=stopping||!online
+  $('send').disabled=phase!=='active'||!online||sending||stopping||!$('text').value.trim()
+  $('send').textContent=sending?'发送中':'发送'
+  $('composer').hidden=phase==='ended'
+  alertLine('notice',online ? requestError||serviceError : '本机面板暂时未连接，正在重试。')
+}
+function render(s){
+  phase=s.phase
+  serviceError=s.error||''
+  const intro=phase==='ready'||phase==='connecting'
+  document.body.classList.toggle('intro',intro)
+  $('live').hidden=intro
+  $('entry').hidden=!intro
+  badge($('phase'),phase)
+  document.querySelectorAll('.model').forEach(n=>n.textContent=s.model||'deepseek-flash')
+  $('limit').textContent=s.limit
+  if(intro) return
+  $('key').value=''
+  $('question').value=''
+  $('queued').hidden=!s.questionPending
+  $('requests').textContent='模型请求 '+s.used+' / '+s.limit
+  $('tokens').textContent='已记录 '+Number(s.tokens||0).toLocaleString('zh-CN')+' tokens'
+  const delivery=s.delivery||{}
+  $('delivery').textContent=({working:'目标尚未验收',missing:'目标已验收，未见发给伙伴的消息',notified:'已通知伙伴，尚未发布最终报告',published:'已通知伙伴，最终报告已发布'})[delivery.status]||'等待核对'
+  if(delivery.reminder) $('delivery').textContent+=' · 已提醒指挥官核对一次'
+  const u=s.usage
+  if(u){
+    const c=u.chars
+    $('usage').textContent='输入 '+u.input+' · 输出 '+u.output+' · 未命中 '+(u.uncached??'待核对')+' · 回查 '+u.lookups+' 次\n系统 '+c.system+' · 快照 '+c.snapshot+' · 工具 '+c.tools+' · 历史 '+c.history+' 字符'
+    listing('byRole',u.byRole,'等待模型返回用量',r=>row(role(r.role),r.requests+' 次',r.total+' tokens'))
+  }
+  const p=s.parallelism||{}
+  $('parallel').textContent='动态岗位 '+(p.active||[]).length+' / '+(p.limit??0)+' 并发 · 上限 '+(p.max??0)
+  $('goal').textContent=s.task
+  const agents=s.agents||[]
+  if(phase==='active' && agents.length && agents.every(a=>a.phase==='idle')) badge($('phase'),'idle','可继续对话')
+  badge($('partner'),agents.find(a=>a.role==='partner')?.phase||'idle')
+  listing('agents',agents,'等待岗位登记',a=>row(role(a.role)+' · '+a.member,badge(el('span','badge'),a.phase),a.pending?'收件箱 '+a.pending+' 条':''))
+  const tools=s.toolLog||[]
+  const failed=tools.filter(t=>!t.ok).length
+  $('toolCounts').textContent='成功 '+(tools.length-failed)+' · 失败 '+failed
+  listing('tools',[...tools].reverse(),'等待首次工具调用。',t=>{
+    const line=row(role(t.role)+' · '+t.name,badge(el('span','badge'),t.ok?'ok':'failed'),t.summary)
+    if(!t.ok) line.classList.add('rejected')
+    const info=el('span','meta',time(t.at)+' · 循环 '+t.run.slice(0,8)+' · 第 '+t.step+' 轮')
+    info.title=t.run
+    line.append(info)
+    return line
+  })
+  listing('messages',s.chat||[],'伙伴正在读取目标，稍后会在这里回复。',m=>{
+    const message=el('div','message'+(m.from==='human'?' mine':''))
+    message.append(el('span','meta',(m.from==='human'?'你':'伙伴')+' · '+time(m.at)),el('div','bubble',m.text))
+    return message
+  })
+  const cards=s.cards||[]
+  listing('cards',cards,'等待分派工作',c=>row('#'+c.id+' · '+role(c.role),badge(el('span','badge'),c.stage,c.stage==='ready'?'待办':c.stage==='active'?'已领取':null),c.title))
+  const receipts=cards.flatMap(c=>(c.receipts||[]).map(r=>({...r,card:c.id})))
+  listing('receipts',receipts,'工具执行结果会显示在这里。',r=>{
+    const line=row('#'+r.card+' · '+r.resource,badge(el('span','badge'),r.status))
+    if(r.output||r.code){
+      const detail=el('details')
+      detail.append(el('summary','meta','回执详情'),el('div','copy',r.output||r.code))
+      line.append(detail)
+    }
+    return line
+  })
+  $('failurePanel').hidden=!s.failures?.length
+  listing('failures',s.failures||[],'',f=>row('请求 '+f.number+' · '+role(f.role),el('span','meta',time(f.at)),
+    f.reason+(f.correction?' 已发起纠错请求 '+f.correction+'。':'')))
+  listing('events',[...(s.activity||[])].reverse(),'等待团队接单',a=>row(role(a.role),el('span','meta',time(a.at)),a.summary||a.report))
+}
+async function post(endpoint,data){
+  const reply=await fetch('./'+endpoint,{method:'POST',mode:'same-origin',redirect:'error',cache:'no-store',
+    headers:{'Content-Type':'application/json','X-Walle':'1'},body:JSON.stringify(data)})
+  const result=await reply.json()
+  if(!reply.ok||!result.ok) throw new Error(result.error||'请求未完成，请核对当前状态。')
+}
+async function refresh(){
+  const seq=++revision
+  try {
+    const response=await fetch('./state',{mode:'same-origin',redirect:'error',cache:'no-store'})
+    if(!response.ok) throw new Error()
+    const state=await response.json()
+    if(seq!==revision) return
+    online=true
+    render(state)
+  } catch {
+    if(seq===revision) online=false
+  }
+  controls()
+}
+$('login').addEventListener('submit',async event=>{
+  event.preventDefault()
+  if($('start').disabled||!$('key').value.trim()) return
+  starting=true
+  requestError=''
+  controls()
+  const pending=post('start',{key:$('key').value.trim(),question:$('question').value.trim()})
+  $('key').value=''
+  $('question').value=''
+  try { await pending }
+  catch(err) { requestError=err.message }
+  finally { starting=false;await refresh() }
+})
+$('text').addEventListener('input',controls)
+$('text').addEventListener('keydown',event=>{
+  if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229) {
+    event.preventDefault()
+    $('composer').requestSubmit()
+  }
+})
+$('composer').addEventListener('submit',async event=>{
+  event.preventDefault()
+  if($('send').disabled) return
+  const text=$('text').value.trim()
+  if(/\bsk-[\w-]{16,}/i.test(text)) {
+    alertLine('warning','消息中疑似含有密钥，请先移除。')
+    return
+  }
+  sending=true
+  controls()
+  alertLine('warning','')
+  try {
+    await post('message',{text})
+    if($('text').value.trim()===text) $('text').value=''
+    $('text').focus()
+  } catch(err){ alertLine('warning',err.message) }
+  finally { sending=false;await refresh() }
+})
+$('stop').addEventListener('click',async ()=>{
+  if(stopping||!confirm('结束本次验收？未完成的工作会停止，已发出的请求仍可能计费。')) return
+  stopping=true
+  requestError=''
+  controls()
+  try { await post('stop',{}) }
+  catch(err) { requestError=err.message }
+  finally { stopping=false;await refresh() }
+})
+async function poll(){
+  await refresh()
+  if(phase!=='ended') setTimeout(poll,1000)
+}
+window.addEventListener('pagehide',()=>{$('key').value=''})
+poll()
+</script>
+</body>
+</html>

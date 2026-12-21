@@ -1,0 +1,13 @@
+# 每个工作目录独立绑定一篇私有笔记
+/.notion-page
+/.walle/
+# 新组织从 notion.md 生成空白记忆，运行中产生的内容留在本地
+/memory/organization/
+/memory/members/
+.env
+.env.*
+.DS_Store
+.idea/
+node_modules/
+# 具体资源由部署者在本机注册
+/resources/*/
