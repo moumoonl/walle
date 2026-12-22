@@ -11,7 +11,7 @@ type Trigger =
   | { kind: 'when', card: number, stage: Stage }
   | { kind: 'on', event: Signal }
   | { kind: 'report', from: Role }
-export type Alarm = { id: number, role: Role, reason: string, trigger: Trigger, scheduledBy?: Role }
+export type Alarm = { id: number, role: Role, reason: string, trigger: Trigger, scheduledBy?: Role, purpose?: 'partner-report' }
 export type Notice = {
   id: number, alarm: number, role: Role, reason: string,
   cause: string, created: string, due?: string, count: number

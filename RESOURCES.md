@@ -62,6 +62,10 @@ node walle.ts as C revoke worker simulator measure
 
 ## 模型预算
 
+[首次部署](README.md#vps-首次部署)使用同一个环境文件配置 CLI 和常驻进程。模型地址 `WALLE_CHAT_URL` 应填写完整的 Chat Completions 端点，`WALLE_CHAT_MODEL` 指定模型，必要时通过 `WALLE_CHAT_KEY` 提供密钥。`setup --check` 只读本地配置，初始化时主动咨询伙伴会按简报计费。
+
+试用页和常驻进程共用同一个模型适配器。调用 `https://api.deepseek.com` 时显式关闭思考模式，避免连续工具调用依赖额外的推理历史。参见 [DeepSeek 的多轮工具调用要求](https://api-docs.deepseek.com/guides/thinking_mode/)。其他兼容服务不会收到该专用参数。
+
 一次模型响应可包含多个工具调用。每次模型推理都单独预留和结算，包括读取反馈后的继续推理、纠错和最终收尾。工具使用额度按实际资源账本分别计算。
 
 以下是部署环境变量。所有岗位按 UTC+8 的自然日计数。模型根据发起日记账，迟到的结果仍结算到原日。

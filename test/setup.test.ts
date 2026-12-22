@@ -1,0 +1,139 @@
+import { strict as assert } from 'node:assert'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { createChatAdapter } from '../adapters/llm/chat-compatible.ts'
+import { type Board } from '../src/board.ts'
+import { createRegistry } from '../src/resources/registry.ts'
+import { transact } from '../src/store.ts'
+import { schedule } from '../src/wake.ts'
+import { workSweep } from '../src/work.ts'
+
+const page = 'local:memory'
+const answers = ['帮助新人独立配置', '实际完成率', '旧文档', '每周试用反馈', '隔离目录', '禁止发布', '错误指引', '汇报实测变化']
+const modelEnv = { WALLE_CHAT_MODEL: 'offline', WALLE_CHAT_URL: 'https://example.invalid/chat', WALLE_CHAT_KEY: 'fake-secret-for-test' }
+
+function team(t: TestContext) {
+  const parent = mkdtempSync(join(tmpdir(), 'walle-setup-'))
+  t.after(() => rmSync(parent, { recursive: true, force: true }))
+  const root = join(parent, 'team')
+  function run(args: string[], lines: string[] = [], env = {}, flags: string[] = []) {
+    const file = args[0] === 'new' ? join(import.meta.dirname, '../walle.ts') : join(root, 'walle.ts')
+    const result = spawnSync(process.execPath, [...flags, file, ...args], {
+      cwd: parent, env, encoding: 'utf8', input: lines.length ? lines.join('\n') + '\n' : '',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    return result.stdout
+  }
+  assert.match(run(['new', root]), /setup/)
+  const edit = <T>(fn: (b: Board) => T) => transact(root, page, fn)
+  return { root, run, edit, read: () => edit(b => b) }
+}
+
+test('空白模板可离线核对资源、暂缓或取消，不创建任务或计划', t => {
+  const { root, run } = team(t)
+  const status = run(['setup', '--check'], [], { ...modelEnv, WALLE_CHAT_DAILY_LIMIT: '5' })
+  assert.match(status, /未验证鉴权/)
+  assert.match(status, /5\/5/)
+  assert.doesNotMatch(status, /fake-secret|example\.invalid/)
+  assert.match(run(['setup'], ['目标', '', '?', '/quit']), /尚未配置可用的模型/)
+  assert.match(run(['setup'], ['中途结束']), /未更改/)
+  assert.match(run(['setup'], [...answers, '25:30', '09:00', 'n']), /00:00 到 23:59[\s\S]*未更改/)
+  assert.equal(existsSync(join(root, '.walle')), false)
+})
+
+test('VPS 引导和检查共用外置配置，确认后提示继续加载且不泄露密钥', t => {
+  const { root, run, read } = team(t)
+  const file = join(root, '..', 'walle.env')
+  writeFileSync(file, Object.entries({ ...modelEnv, WALLE_CHAT_DAILY_LIMIT: '6', WALLE_MAX_WORKERS: '2' })
+    .map(([key, value]) => key + '=' + value).join('\n'), { mode: 0o600 })
+  const flags = ['--env-file=' + file]
+  const out = run(['setup'], [...answers, '18:30', 'y'], {}, flags)
+  const check = run(['setup', '--check'], [], {}, flags)
+  assert.match(out, /相同的 --env-file/)
+  assert.match(check, /每天 18:30/)
+  assert.match(check, /6\/6，动态岗位并发上限 2/)
+  assert.doesNotMatch(out + check + JSON.stringify(read()), /fake-secret/)
+  assert.equal(read().budget, undefined)
+})
+
+test('确认后原子更新方向与日程，重复确认不重发，修改不覆盖其他提醒或扩展字段', t => {
+  const { run, edit, read } = team(t)
+  const preview = run(['setup'], [modelEnv.WALLE_CHAT_KEY, ...answers, '09:00', '确认'], modelEnv)
+  assert.doesNotMatch(preview, /fake-secret/)
+  assert.match(preview, /移除密钥/)
+  const b = read()
+  assert.equal(b.direction?.environment, answers[4])
+  assert.equal(b.inbox[0].role, 'partner')
+  assert.equal(b.budget, undefined)
+  assert.equal(b.alarms.length, 1)
+  const reuse = answers.map(() => '')
+  run(['setup'], [...reuse, '', 'y'])
+  assert.deepEqual(read(), b)
+  const other = edit(board => schedule(board, 'partner', ['daily', '10:00', '其他工作'], Date.now(), []))
+  run(['setup'], [...reuse, '11:30', 'y'])
+  assert.match(run(['setup', '--check']), /每天 11:30/)
+  assert.equal(read().alarms.length, 2)
+  run(['direction', '新目标', '新取舍', '新材料', '新边界', '新风险'])
+  assert.equal(read().direction?.feedback, answers[3])
+  run(['setup'], [...reuse, 'off', 'y'])
+  assert.deepEqual(read().alarms, [other])
+  assert.equal(read().direction?.goal, '新目标')
+  assert.match(run(['brief', 'commander']), /每周试用反馈/)
+})
+
+test('按需咨询使用共享额度，不发送其他材料，不代替人确认方案', t => {
+  const { root, run, read } = team(t)
+  const mock = join(root, 'mock.mjs')
+  writeFileSync(mock, `globalThis.fetch = async (_, options) => {
+    const body = JSON.parse(options.body)
+    const data = JSON.parse(body.messages[1].content)
+    if (body.tools || data.topic !== '反馈来源' || data.question !== '怎样验证' || data.goal !== '帮助新人独立配置' ||
+        /fake-secret|不可发送/.test(options.body)) throw Error()
+    return Response.json({choices:[{message:{content:'邀请一名新人独立试用'}}],usage:{prompt_tokens:20,completion_tokens:10}})
+  }`)
+  const out = run(['setup'], [answers[0], answers[1], '不可发送', '? 怎样验证', '?', '/quit'],
+    { ...modelEnv, WALLE_CHAT_DAILY_LIMIT: '1' }, ['--import', mock])
+  assert.match(out, /邀请一名新人独立试用/)
+  assert.match(out, /不允许咨询/)
+  const b = read()
+  assert.equal(b.budget?.calls, 1)
+  assert.equal(b.resources?.ledger[0].role, 'partner')
+  assert.equal(b.resources?.ledger[0].status, 'ok')
+  assert.equal(b.direction, undefined)
+  assert.deepEqual(b.inbox, [])
+  assert.doesNotMatch(JSON.stringify(b), /不可发送|邀请一名新人|fake-secret/)
+})
+
+test('伙伴从引导接手并向指挥官提议，跨日恢复后通过 Pi 工具汇报一次', async t => {
+  const { root, run, read } = team(t)
+  run(['setup'], [...answers, '09:00', 'y'])
+  const seen: { role: string, direction: Board['direction'] }[] = []
+  const model = createChatAdapter(modelEnv, async (_, options) => {
+    const { messages } = JSON.parse(String(options?.body))
+    const data = JSON.parse(messages[1].content)
+    seen.push(data)
+    if (data.role === 'commander') return Response.json({ choices: [{ message: { content: '已接收' } }] })
+    const report = data.inbox.some((n: { cause: string }) => n.cause.includes('每日'))
+    const name = report ? 'publish_report' : 'propose_goal'
+    const params = report ? { text: '暂未收到新反馈' } : { title: '核实完成率', criteria: '试用记录', reason: '需要基准' }
+    const call = { type: 'function', id: 'one', function: { name, arguments: JSON.stringify({ ...params, end_turn: true }) } }
+    return Response.json({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [call] } }] })
+  })
+  const resources = createRegistry({ model })
+  const sweep = (time: number) => workSweep({ root, page, resources, start: false, now: () => time })
+  const b = read()
+  const trigger = b.alarms[0].trigger
+  assert.ok(trigger.kind === 'daily')
+  const first = Date.parse(b.direction!.at)
+  await sweep(first)
+  assert.deepEqual(seen.map(s => s.role), ['partner', 'commander'])
+  assert.ok(seen.every(s => s.direction?.feedback === answers[3]))
+  const later = trigger.due + 3 * 86_400_000
+  await sweep(later)
+  assert.equal((await sweep(later)).requests, 0)
+  assert.deepEqual(JSON.parse(run(['reports'])).map((r: { report: string }) => r.report), ['暂未收到新反馈'])
+  assert.equal(read().alarms.length, 1)
+})

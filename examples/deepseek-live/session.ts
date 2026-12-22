@@ -66,9 +66,7 @@ export function createTrial(root: string, send: typeof fetch = fetch, limit = 24
       })
       if (sent) queuedQuestion = ''
     }
-    const original = JSON.parse(String(init.body))
-    const body = JSON.stringify({ ...original, thinking: { type: 'disabled' } })
-    const response = await send(url, { ...init, body })
+    const response = await send(url, init)
     if (!response.ok) error = apiError(response.status)
     return response
   })

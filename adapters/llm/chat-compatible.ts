@@ -146,6 +146,8 @@ async function ask(input: ModelInput, env: NodeJS.ProcessEnv, send: typeof fetch
       method: 'POST', headers, signal, redirect: 'error', credentials: 'omit',
       body: JSON.stringify({
         model, max_tokens: maxOutputTokens(mode), stream: false,
+        // 当前工具历史只保留调用与结果。DeepSeek 开启思考时还要求逐轮回传推理内容。
+        ...(new URL(url).origin === 'https://api.deepseek.com' ? { thinking: { type: 'disabled' } } : {}),
         ...wire,
       }),
     })

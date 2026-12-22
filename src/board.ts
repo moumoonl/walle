@@ -37,7 +37,10 @@ export type Board = {
   stopped?: boolean
   draft?: import('./source.ts').Draft
   releases?: { version:number, at:string, files:string[], reason:string, build:string, status:string, by?:string, failedAt?:string }[]
-  direction?: { goal: string, value: string, resources: string, boundaries: string, risks: string, at: string }
+  direction?: {
+    goal: string, value: string, resources: string, boundaries: string, risks: string, at: string
+    environment?: string, feedback?: string, reportFocus?: string
+  }
   contractHistory?: Contract[]
   programs?: Automation[]
   events?: EventJob[]
@@ -231,7 +234,7 @@ export function change(b: Board, args: string[], now: number, resources?: Regist
     requireArgs(a, 5)
     if (a.some(v => v.length > 2048)) throw Error('每项最多 2048 字符。')
     const [goal, value, resources, boundaries, risks] = a
-    b.direction = { goal, value, resources, boundaries, risks, at }
+    b.direction = { ...b.direction, goal, value, resources, boundaries, risks, at }
     requestPartner(b, now, '长期方向或现实条件已更新，请核对 direction 并与指挥官沟通。')
     return b.direction
   }

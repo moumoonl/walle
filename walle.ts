@@ -12,6 +12,7 @@ import { checkManualHistory, learningRevision, learningView, prepareLearning, re
 import { tuples } from './src/decision.ts'
 import { visibleNotes } from './src/notes.ts'
 import { transact } from './src/store.ts'
+import { firstVisit, interactive, setup } from './src/setup.ts'
 import { catalog } from './src/resources/gateway.ts'
 import { contextUsage } from './src/context-usage.ts'
 import { createRegistry } from './src/resources/registry.ts'
@@ -28,6 +29,7 @@ const files = [
   'walle.ts', 'walle.test.ts', 'watchdog.ts', 'guard.mjs', 'roles/partner.md', 'roles/commander.md',
   'test/autonomy.test.ts', 'src/source.ts', 'src/contracts.ts', 'src/events.ts', 'src/programs.ts',
   'src/board.ts', 'src/store.ts', 'src/timing.ts', 'src/wake.ts', 'src/briefing.ts', 'src/memory.ts',
+  'src/setup.ts', 'test/setup.test.ts',
   'src/learning.ts', 'src/notes.ts', 'demo-learning.ts',
   'src/information.ts', 'src/context-usage.ts', 'test/information.test.ts',
   'package.json', 'package-lock.json', 'src/pi.ts', 'src/role-tools.ts', 'src/native-work.ts', 'src/scripted-pi.ts', 'adapters/program.ts', 'src/resources/dispatch.ts',
@@ -50,9 +52,10 @@ const files = [
 ]
 const read = (name: string) => readFileSync(join(home, name), 'utf8').trim()
 const help = [
-  'node walle.ts             默认进入伙伴接手说明',
+  'node walle.ts             首次在终端引导设置，之后进入伙伴接手说明',
   'node walle.ts brief 岗位ID   读取席位说明和短期工作',
-  'node walle.ts new 新目录     复制空白模板，不带任务或页面绑定',
+  'node walle.ts new 新目录 [--no-setup]    创建独立组织，在终端主动询问长期方向',
+  'node walle.ts setup [--check]    设置长期方向和每日报备，--check 仅检查当前配置',
   'node walle.ts bind 页面地址  可选的历史 Notion 页面绑定',
   'node walle.ts check local   检查组织文件和制度变更，不读取个人笔记',
   'node walle.ts check         从标准输入核对笔记正文及制度变更',
@@ -144,11 +147,12 @@ async function feedbackAndWait(message: string) {
 
 async function run(args: string[]) {
   const [action = 'start', arg, ...extra] = args
-  if (['start', 'brief', 'new', 'bind', 'check'].includes(action) &&
-    (extra.length || (arg !== undefined && !['new', 'bind', 'brief'].includes(action) &&
+  if (['start', 'brief', 'bind', 'check'].includes(action) &&
+    (extra.length || (arg !== undefined && !['bind', 'brief'].includes(action) &&
       !(action === 'check' && arg === 'local')))) throw Error(help)
   if (action === '--help' || action === '-h') return help
-  if (action === 'new' && arg) {
+  if (action === 'new') {
+    if (!arg || arg === '--no-setup' || extra.length > 1 || (extra.length && extra[0] !== '--no-setup')) throw Error(help)
     const dest = resolve(arg)
     if (existsSync(dest)) throw Error('目标已存在，请选用新目录。')
     for (const file of files) if (!existsSync(join(home, file))) throw Error('缺少模板文件 ' + file)
@@ -161,8 +165,17 @@ async function run(args: string[]) {
       copyFileSync(join(home, file), target)
     }
     initMemory(dest, empty)
-    return '新模板和空白 memory/ 已创建。' + dest + '\n首次运行自动工作前，在新目录执行 npm ci --ignore-scripts。'
+    console.log('新模板和空白 memory/ 已创建。' + dest)
+    const result = extra.length || !interactive()
+      ? '可在新目录运行 node walle.ts setup 约定长期目标。'
+      : await setup(dest, boundPage(dest))
+    return result + '\n请先进入新目录 ' + dest + '，执行 npm ci --ignore-scripts。后续命令都在该目录运行。'
   }
+  if (action === 'setup') {
+    if (extra.length || (arg !== undefined && arg !== '--check')) throw Error(help)
+    return setup(home, boundPage(), arg === '--check')
+  }
+  if (action === 'start' && interactive() && firstVisit(home, boundPage())) return setup(home, boundPage())
   const current = existsSync(binding) ? pageUrl(read('.notion-page')) : undefined
   if (action === 'bind' && arg) {
     const url = pageUrl(arg)
@@ -180,7 +193,7 @@ async function run(args: string[]) {
     return ['笔记结构与制度变更顺序有效', '现行 ' + result.active.length, ...result.active,
       '试行 ' + result.trial.length, ...result.trial, '提议 ' + result.proposed.length, ...result.proposed].join('\n')
   }
-  if (['new', 'bind'].includes(action)) throw Error(help)
+  if (action === 'bind') throw Error(help)
   if (action === 'learning' && args.length === 1) {
     const view = () => {
       const journals = readJournals(home)

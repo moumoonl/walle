@@ -8,187 +8,360 @@ Walle 是一个面向长期目标的多智能体自治框架，旨在解决传�
 
 其核心理念是让个体可以消亡、组织经验得以传承，使整个系统在有限的生产资源下，持续探索更高效的生存与发展方式。
 
-[快速开始](#快速开始) · [培养一个长期运行的组织](#培养一个长期运行的组织) · [架构](ARCHITECTURE.md) · [资源与成本](RESOURCES.md) · [MIT](LICENSE)
+[首次部署到 VPS](#vps-首次部署) · [离线体验](#快速开始) · [初始化问答](#首次引导) · [日常运维](#日常运维) · [常见问题](#常见问题) · [MIT](LICENSE)
 
 ## 组织如何运作
 
-项目从两个岗位开始。**伙伴**负责和人讨论目标、核实进展、指出分歧。**指挥官**负责组织工作，可以自己完成任务，也可以创建岗位、委托职权和改变交接关系。以后是否需要专职复核、协调或其他岗位，取决于工作中遇到的问题。
-
-比如，几位成员常常重复核对同一份材料。团队可以尝试让一个岗位统一接收交付，比较返工次数、等待时间和消耗。如果新安排让等待更久，团队可以撤回它。Walle 提供记录、执行和回退的机制，**什么叫改善，要看长期目标和真实反馈。**
-
-## 核心设计
+Walle 从两个常设岗位起步。**伙伴**是你与组织沟通的入口，能提出异议、追问证据、向你汇报。**指挥官**决定如何完成目标，可以亲自工作，也可以创建岗位、委托职权、分配资源和调整协作方式。
 
 ```mermaid
 flowchart TD
-    H["人 · 长期目标、资源与反馈"] <--> P["伙伴 · 沟通与独立判断"]
-    P <--> C["指挥官 · 组织与调度"]
-    P <--> B[("共享工作看板")]
+    H["人 · 方向、授权、实际反馈"] <--> P["伙伴 · 讨论与汇报"]
+    P <--> C["指挥官 · 分工与调度"]
+    C -->|按需创建与授权| A["动态岗位 · 独立 Pi 会话"]
+    P <--> B[("共享看板 · 目标、任务、交付")]
     C <--> B
-    C -->|创建岗位和委托职权| A["动态岗位 · 各自运行 Pi 会话"]
     A <--> B
-    A --> R["授权资源与外部工具"]
-    R -->|执行回执与实际消耗| B
-    B --> M["组织记忆、岗位手册与试验记录"]
-    M -->|下次唤醒时接手| A
-    M --> C
-    W["看门狗 · 时间、事件与交付"] -->|按计划唤醒| C
+    A --> R["可用资源与外部工具"]
+    R -->|回执与消耗| B
+    B <--> M["组织记忆 · 契约、经验与试验"]
+    W["看门狗 · 时间、事件与交付"] --> P
+    W --> C
     W --> A
 ```
 
-| 机制 | 它解决的问题 |
+每个岗位醒来后读取方向、任务和记忆摘要，按需查阅原文，再通过 Pi 工具采取行动。共享看板保留交付、验收和回执。某次会话结束后，下一任成员仍能从看板、岗位手册和组织记忆接手。
+
+当几位成员反复核对同一份材料时，组织可以试设一个交接岗，比较返工量、等待时间和模型消耗。新岗位带来的协调成本过高，也可以撤掉。这些决定交给组织，真实反馈用来判断改变是否值得。
+
+## VPS 首次部署
+
+下面以一台全新的 **Ubuntu Server 24.04 LTS、Bash、systemd、x86-64 或 ARM64** 主机为例。通过 SSH 登录有 `sudo` 权限的管理员账号。已登录 root 时可省略 `sudo`，切换用户用 `su - walle`。命令按小节执行，遇到交互提示先完成当前步骤。
+
+| 开始前准备 | 最少需要什么 |
 | --- | --- |
-| [共享看板](src/board.ts) | 目标、负责人、依赖、交付、验收和回执都能查到。领取状态和版本检查减少并发重复处理。 |
-| [岗位契约](src/contracts.ts) | 职权可以组合、转授和收回。成员能把成果直接交给约定的接收岗，接收与验收分别授权。 |
-| [Pi 工作循环](src/pi.ts) | 每个岗位有独立会话，逐次获取工具反馈。默认阅读工作摘要，按需回查原文。多个岗位可以并行，伙伴仍能接收人的消息。 |
-| [记忆与学习](memory/README.md) | 区分组织知识、岗位手册、个人笔记和当前任务。可记录试验、引用证据、采纳或废止制度，让失效经验退出日常上下文。 |
-| [资源账本](RESOURCES.md) | 每次模型请求和工具使用都有额度与结果记录。伙伴、执行岗和故障修复共享同一份模型预算。 |
-| [看门狗与组织程序](ARCHITECTURE.md) | 允许休眠，按时间、交付或事件恢复工作。具备职权的 Agent 可以编写小程序，改变交接和调度方法。 |
+| 运行环境 | 持久磁盘和出站 HTTPS，能访问 GitHub、Node.js、npm 和模型 API。远程模型模式无需 GPU、独立数据库或新增公网监听端口。 |
+| 生产资源 | 一个支持原生工具调用的 Chat Completions 接口、可用额度及必要的 API Key。下文以 DeepSeek 为例。 |
+| 长期任务 | 一个想持续改善的结果、一条可核实的现状、一种能获得真实反馈的途径，以及不能越过的边界。 |
 
-Walle 当前以本地命令行和 SQLite 看板为主。真实模型负责判断，程序负责记录和校验。长期运行能否改善结果，需要在具体任务中持续验证。
+**部署完成的标志**是能在同一工作目录看到保存的方向，收到伙伴对一条反馈的答复，并在退出 SSH 后由系统服务继续值守。只想先看多岗位协作，可以跳到[离线体验](#快速开始)。
 
-## 快速开始
+### 1. 创建独立运行用户
 
-准备 Git、**Node.js 22.19 或更高版本**和 npm。下面的命令适用于 macOS 或 Linux 的 Bash、Zsh。
+在管理员终端安装基础工具，创建没有管理权限的 `walle` 用户。已有该用户时先核对主目录，跳过创建命令。
 
-### 1. 先看一次完整协作
-
-```sh
-git clone https://github.com/moumoonl/walle.git
-cd walle
-npm ci --ignore-scripts
-npm run demo:parallel
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git xz-utils nano
+sudo adduser --disabled-password --gecos "" --shell /bin/bash walle
 ```
 
-演示在临时目录里运行，使用脚本模型和离线工具，无需 API Key。两个岗位并行核对字数，伙伴在途中回答进度问题。结束时可以看到以下两行。
+单独执行下一行，进入 `walle` 的登录终端。此后到首次试跑结束都用这个账号。
 
-```text
-partner · 两项均已验收，合计 6 字。
-再次巡检请求 0 次，待处理提醒 0 条。
+```bash
+sudo -iu walle
 ```
 
-再运行 `node demo-learning.ts`，可以看到一次制度被推翻的过程。团队先用 `ABC` 验证长度估算，模拟一周后换用 `A🌱`，发现 UTF-16 长度与 Unicode 码点数不同，于是废止原规则、保留反例。
+### 2. 安装 Node.js 和 npm
 
-### 2. 创建自己的长期工作目录
+项目要求 Node.js **22.19.0 或更高版本**。本指南使用 [Node.js 24.x 官方发行包](https://nodejs.org/dist/latest-v24.x/)，安装在 `/home/walle/.local`。下列命令按架构选择压缩包，用同一发布目录里的校验清单核对后再解压。
 
-仓库是空白模板。每个独立目标使用一个新目录。下列命令在仓库旁创建 `my-team`，生成初始组织和两名成员的记忆文件。目标目录须尚不存在。
+```bash
+umask 077
+(
+  set -eu
+  case "$(dpkg --print-architecture)" in
+    amd64) arch=x64 ;;
+    arm64) arch=arm64 ;;
+    *) echo "请为当前 CPU 选择对应的 Node.js 发行包" >&2; exit 1 ;;
+  esac
+  base=https://nodejs.org/dist/latest-v24.x
+  cd "$(mktemp -d)"
+  curl -fsSLO "$base/SHASUMS256.txt"
+  archive=$(grep -Eo "node-v24[.][0-9]+[.][0-9]+-linux-${arch}[.]tar[.]xz$" SHASUMS256.txt)
+  curl -fsSLO "$base/$archive"
+  sha256sum --check --ignore-missing SHASUMS256.txt
+  mkdir -p "$HOME/.local"
+  tar -xJf "$archive" -C "$HOME/.local" --strip-components=1
+)
+export PATH="$HOME/.local/bin:$PATH"
+command -v node
+node --version
+npm --version
+```
 
-```sh
-node walle.ts new ../my-team
-cd ../my-team
-npm ci --ignore-scripts
+校验应显示 `OK`，Node 路径应为 `/home/walle/.local/bin/node`，版本应为 `v24.x.x`。如果使用已有安装，请同步调整第 7 步的服务路径。
+
+### 3. 创建工作目录并安装依赖
+
+```bash
+git clone https://github.com/moumoonl/walle.git "$HOME/walle" &&
+cd "$HOME/walle" &&
+node walle.ts new ../team --no-setup &&
+cd "$HOME/team" &&
+npm ci --ignore-scripts &&
 node walle.ts check local
 ```
 
-以后在 **my-team** 中继续同一个目标。示例选择维护一份团队知识库，你可以替换全部五项内容。
+看到“笔记结构与制度变更顺序有效”即可继续。下面三个位置各有用途。
 
-```sh
-node walle.ts direction \
-  "持续降低新成员独立完成首次配置的难度" \
-  "看实际完成率、耗时和需要他人介入的次数" \
-  "我提供的文档片段、匿名反馈和已配置的模型额度" \
-  "仅内部试验，不对外发布，不接触真实账号" \
-  "错误指引会浪费使用者时间，保留旧版以便恢复"
+| 路径 | 用途 |
+| --- | --- |
+| `/home/walle/walle/` | GitHub 模板，只用来创建新组织、查阅源码和获取更新。 |
+| `/home/walle/team/` | 正式工作目录。`.walle/` 保存 SQLite 看板、提醒、账本和恢复副本，`memory/` 保存组织与成员记忆。 |
+| `/home/walle/walle.env` | 下一步创建的模型配置和密钥，放在两个目录之外。 |
 
-node walle.ts feedback "第一条反馈是三位新人中两位不知道在哪个目录执行安装。请给出一处可验证的改动，并说明还缺什么证据。"
-node walle.ts brief partner
+`new` 只执行一次。已有 `team` 时请进入原目录继续，勿为重启服务重新建组织。正常在交互终端执行 `new` 会立即问你长期目标。本指南用 `--no-setup` 把问答移到模型配置之后，便于直接咨询伙伴。
+
+### 4. 配置模型和资源上限
+
+在 `walle` 用户的终端打开独立配置文件。首次创建时 `umask 077` 限制新文件的访问权限。
+
+```bash
+umask 077
+nano "$HOME/walle.env"
 ```
 
-这一步只写入方向和待处理消息。描述一种资源不会自动接入它。实际可调用的工具和限制以 `node walle.ts resources` 为准。
+将下面内容粘贴到编辑器，在最后一行的等号后填写自己的 Key。按 `Ctrl+O`、回车保存，再按 `Ctrl+X` 退出。请勿把密钥写进命令行参数、引导回答、反馈或 Git 仓库。
 
-### 3. 接入真实模型
-
-需要支持原生工具调用的 Chat Completions 兼容接口。将以下地址和模型名替换为你自己的配置。接口地址须为完整 HTTPS 地址或本机 HTTP 地址。
-
-```sh
-export WALLE_CHAT_URL="https://your-provider.example/v1/chat/completions"
-export WALLE_CHAT_MODEL="your-model-id"
-export WALLE_CHAT_DAILY_LIMIT=8
-export WALLE_MAX_WORKERS=2
+```dotenv
+WALLE_CHAT_URL=https://api.deepseek.com/chat/completions
+WALLE_CHAT_MODEL=deepseek-flash
+WALLE_CHAT_DAILY_LIMIT=8
+WALLE_MAX_WORKERS=2
+WALLE_SELF_EDIT=0
+WALLE_CHAT_KEY=
 ```
 
-如果接口需要密钥，在当前终端运行以下命令并粘贴密钥，按回车结束。输入不会回显。
-
-```sh
-printf 'API Key > '
-read -rs WALLE_CHAT_KEY
-printf '\n'
-export WALLE_CHAT_KEY
+```bash
+chmod 600 "$HOME/walle.env" &&
+cd "$HOME/team" &&
+node --env-file="$HOME/walle.env" walle.ts setup --check
 ```
 
-**启动前确认数据范围和费用。** 模型会收到目标、相关看板内容、当前成员的记忆和工具结果。默认每日共享 8 次请求，一次任务可能需要多次请求。次数上限无法推算账户余额。可按[资源说明](RESOURCES.md)配置 Token、费用和工具限额，并在服务商侧设置实际支出限制。
+应能看到本地 Pi 依赖、模型地址与名称已配置、密钥已设置、请求余量和并发上限。此时“尚未设定长期目标”符合预期。`--check` 不发出模型请求，鉴权、余额和工具调用要到试跑时才能验证。Walle 不会自行读取这个文件，手工运行与后台服务均通过 [Node 的 `--env-file` 参数](https://nodejs.org/api/cli.html#--env-filefile) 加载。终端里已导出的同名变量优先。
 
-```sh
-node walle.ts resources
-node guard.mjs --work --once
-node walle.ts reports
-node walle.ts agents
-node walle.ts usage
+- **接口**使用完整的 [DeepSeek Chat Completions 地址和模型名](https://api-docs.deepseek.com/)。Walle 调用 DeepSeek 官方接口时显式关闭[思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)，以便连续调用工具。其他兼容端点使用其自身默认设置。
+- **额度**按 UTC+8 自然日计算。示例中所有岗位合计每天最多请求 8 次，动态岗位最多并发 2 个。单项任务可能多次请求，次数不能折算成固定金额。请在服务商侧控制支出，按需配置 [Token、费用和工具额度](RESOURCES.md#模型预算)。
+- **权限**初始仅有内置模拟工具和已配置的模型。描述一种资源不会接通它。真实业务程序需要[单独注册与授权](resources/README.md)。宿主源码自修改保持关闭。
+
+### 5. 和伙伴约定长期方向
+
+```bash
+node --env-file="$HOME/walle.env" walle.ts setup
 ```
 
-`--once` 只跑一批工作。若报告尚未出现，查看 `agents` 中的岗位状态、`board` 中的待办和 `resources` 中的余额。需要持续处理时，在同一终端启动常驻进程。
+#### 首次引导
 
-```sh
-node guard.mjs --work
-```
+下面按实际提问顺序，用“帮助新人独立完成配置”演示怎样回答。所有示例数据都可以替换。初次填写至少要明确**长期目标**和**硬边界**，其他项可以按回车采用方括号中的建议。
 
-在另一个终端进入同一工作目录，便可随时和伙伴交流。
-
-```sh
-cd ../my-team  # 从 walle 仓库目录出发
-node walle.ts feedback "目前哪些结论有实际证据，哪些还只是推测？" --wait
-```
-
-## 培养一个长期运行的组织
-
-**先给方向，再给能纠正判断的反馈。** 人可以决定什么值得做、什么代价不可接受，把具体的分工、试验方法和复核时机留给组织。下面沿用知识库的例子，数字均为演示数据。
-
-| 阶段 | 人可以提供什么 | 值得观察什么 |
+| 顺序 | 伙伴想了解什么 | 示例回答 |
 | --- | --- | --- |
-| 建立基线 | 旧文档、曾经失败的步骤、真实耗时 | 伙伴能否分清已知事实与假设，指挥官是否选择了可检验的小改动 |
-| 观察效果 | 用户实际试用后的完成情况与反例 | 团队能否把判断关联到反馈和回执，并说明样本局限 |
-| 形成分工 | 重复交接、遗漏、返工等具体问题 | 新岗位或自动程序能否减少遗漏，收益是否抵得上额外调用 |
-| 跨会话接手 | 休眠后再次提供新材料，或更换某岗任职者 | 新成员能否从岗位手册和看板继续工作，解释旧做法的适用条件 |
-| 放弃旧经验 | 提供已经变化的环境或与旧结论矛盾的数据 | 团队能否撤下过时经验、调整契约并保留变更依据 |
+| 1 | 长期目标 | 让第一次接触项目的人能独立完成安装并跑通任务。 |
+| 2 | 价值判断 | 关注独立完成率、耗时和求助次数。上次三人中有两人需要帮助。 |
+| 3 | 可用资源 | 我可以提供安装指南节选、匿名试用记录和有限的模型额度。 |
+| 4 | 反馈来源 | 每周由我把新人实际卡住的步骤和试用结果交给伙伴。 |
+| 5 | 环境管理 | 只在独立工作目录试验。依赖安装、备份和系统升级由我负责。 |
+| 6 | 硬边界 | 禁止对外发布、接触真实客户账号或新增付费服务。 |
+| 7 | 风险取舍 | 可能覆盖已有数据时先暂停相关操作，告诉我风险和恢复办法。 |
+| 8 | 汇报重点 | 说明本周有哪些实测变化、反例、消耗，以及哪些取舍需要我判断。 |
+| 9 | 每日汇报时间 | `18:30`，或输入 `off` 关闭引导创建的每日提醒。 |
 
-例如，试用结束后可以在原工作目录补充一条具体反馈。
+**想和伙伴讨论时**，在第 3 或第 4 题输入 `?` 或 `? 怎样用现有材料验证这个目标`。每次咨询向模型发送伙伴说明、目标、价值判断、工具 ID 和本题问题，使用一次共享请求。看完建议后自己填写答案。普通填写免费，咨询产生的用量在取消设置后仍会保留。
 
-```sh
-node walle.ts feedback "补充试用结果。改动后三位新人都找到了安装目录，但仍有两人卡在权限提示。请结合原目标判断下一步。"
-node walle.ts learning
-node walle.ts board
+**核对后输入 `y` 或“确认”**。新约定与报备计划一起保存，伙伴收到待处理提醒。输入 `/quit` 或在最后一步直接回车会放弃本次修改。重新运行 `setup` 可以沿用旧值，重复保存相同内容不会再发一次提醒。
+
+```bash
+node walle.ts direction
+node --env-file="$HOME/walle.env" walle.ts setup --check
+```
+
+核对方向和报备时间。时间固定为 **UTC+8**，与 VPS 本地时区无关。到点后看门狗唤醒伙伴，伙伴使用模型生成本地报告。停机错过多天会合并为一次提醒。当前没有邮件或即时消息推送。
+
+> [!IMPORTANT]
+> 方向和环境约定会进入组织共享上下文。真实工作时，模型还会收到相关看板内容、成员记忆和工具结果。请提前确认材料可发送给所选服务商。资金、文件访问和外部操作的强制限制需要在服务商、操作系统和工具权限中落实。
+
+### 6. 试跑一次并验证答复
+
+先让伙伴处理一条容易核对的消息。`feedback` 会把消息写到看板，第一次手工运行不要加 `--wait`，因为此时还没有后台进程接单。
+
+```bash
+cd "$HOME/team" &&
+node walle.ts feedback "请复述我们的长期目标，指出当前最需要验证的一项假设，并告诉我可以提供哪条真实反馈。" &&
+node --env-file="$HOME/walle.env" guard.mjs --work --once
+```
+
+在同一目录检查答复和消耗。
+
+```bash
+node walle.ts reports
+node --env-file="$HOME/walle.env" walle.ts agents
 node walle.ts usage
 ```
 
-可以隔一段时间再问伙伴，**“最近哪项做法提高了实际完成率？依据在哪里？如果预算减半，你会建议停止什么？”** 以看板、真实反馈和用量记录核对回答。一次成功只能说明当次样本，组织可以选择继续验证。
+`--work --once` 会调用模型并产生费用。它处理一批工作，可能包含多次请求。建议按以下顺序验收。
+
+1. 查看巡检输出中的 `requests`、`failed` 和 `errors`，确认发出过请求且没有待处理的错误。
+2. 用 `reports` 核对伙伴是否回应了刚才的问题，用 `node walle.ts board` 查看任务、交接和待处理提醒。
+3. 用 `usage` 核对各岗位的消耗。仍有排队工作时先看 `agents` 和 `node --env-file="$HOME/walle.env" walle.ts resources`，确认有可用额度再决定是否继续。
+
+尚未收到答复时请先看[常见问题](#常见问题)，不要反复提交同一条消息。只有伙伴和指挥官也可能正常完成这项工作，组织按需增设岗位。
+
+### 7. 交给 systemd 常驻
+
+先结束手工试跑，同一工作目录只保留一个常驻入口。执行 `exit` 回到管理员终端。下列配置假定服务名 `walle.service` 尚未使用，账号和路径与前文一致。若已有同名服务，先用 `sudo systemctl cat walle` 查看原配置。
+
+```bash
+sudo tee /etc/systemd/system/walle.service >/dev/null <<'UNIT'
+[Unit]
+Description=Walle agent organization
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=walle
+Group=walle
+WorkingDirectory=/home/walle/team
+Environment=PATH=/home/walle/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/walle/.local/bin/node --env-file=/home/walle/walle.env /home/walle/team/guard.mjs --work
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=90s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/walle/team
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemd-analyze verify /etc/systemd/system/walle.service
+```
+
+确认服务文件校验通过再启动。启动后会接手剩余工作，可能继续消耗模型额度。
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now walle
+sudo systemctl is-enabled walle
+sudo systemctl is-active walle
+sudo journalctl -u walle -n 30 --no-pager
+```
+
+预期分别看到 `enabled` 和 `active`。前者表示已配置开机启动，后者表示进程当前在运行。进程异常退出时，[systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) 会按上面的频率限制尝试重启。这个服务把常规文件写入限制在工作目录和私有临时目录，后续外部工具有额外写入需求时再评估目录权限。
+
+### 8. 重新登录后与伙伴交流
+
+退出 SSH 并重新登录。先在管理员终端确认服务仍为 `active`，然后切换到运行用户。
+
+```bash
+sudo systemctl is-active walle
+sudo -iu walle
+```
+
+进入工作目录。前两条查询不调用模型。
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+cd "$HOME/team" &&
+node walle.ts direction &&
+node walle.ts reports
+```
+
+确认看到之前的方向和答复后，可以发送一条新反馈。工作进程会使用共享额度处理它。
+
+```bash
+node walle.ts feedback "根据目前的实际证据，我们下一步最值得验证什么？" --wait
+```
+
+`--wait` 最多等待这张反馈卡 90 秒。返回 `answered` 表示已答复，`pending` 表示仍在等待，可以稍后查看 `reports`。至此，后续工作可以通过反馈、交付和定时提醒继续推进。
 
 ## 日常运维
 
-| 操作 | 命令 |
+以下命令在 `walle` 用户的 `~/team` 内执行。涉及配置、额度和并发的查询要带同一个环境文件。
+
+| 用途 | 命令 |
 | --- | --- |
-| 查看或重新定义长期方向 | `node walle.ts direction`，更新时重新提供五项参数 |
-| 查看当前分工、成果与事件 | `node walle.ts board` |
-| 主动叫醒伙伴 | `node walle.ts wake partner "请复核交付情况"` |
-| 只检查提醒，无模型调用 | `node watchdog.ts --once` |
-| 暂停与恢复，保留提醒 | `node walle.ts pause`、`node walle.ts resume` |
-| 停止并清空未处理提醒、排队事件和唤醒计划 | `node walle.ts stop` |
-| 查看全部命令 | `node walle.ts --help` |
+| 修改方向、环境约定和报备时间 | `node --env-file="$HOME/walle.env" walle.ts setup` |
+| 检查当前配置，无模型调用 | `node --env-file="$HOME/walle.env" walle.ts setup --check` |
+| 查看方向、看板、报告 | `node walle.ts direction`、`node walle.ts board`、`node walle.ts reports` |
+| 查看岗位状态与资源余量 | `node --env-file="$HOME/walle.env" walle.ts agents`、`node --env-file="$HOME/walle.env" walle.ts resources` |
+| 核对调用记录、Token 和试验 | `node walle.ts ledger`、`node walle.ts usage`、`node walle.ts learning` |
+| 主动请伙伴复核 | `node walle.ts wake partner "请复核最近一次交付"` |
+| 暂停和恢复组织，保留提醒 | `node walle.ts pause`、`node walle.ts resume` |
+| 查看完整 CLI | `node walle.ts --help` |
 
-**休眠与重启。** 看门狗随进程运行。关机期间不会工作。重新启动 `node guard.mjs --work` 后检查到期安排。Walle 不安装系统自启动服务。
+已有脚本仍可用 `node walle.ts direction "目标" "价值" "资源" "边界" "风险"` 更新五项方向，保留其余引导约定。后台服务运行期间，新的方向或反馈可能立即触发模型调用。
 
-**备份与迁移。** 停止运行进程后，备份整个工作目录，尤其是 `.walle/`、`memory/`、自定义资源和依赖锁文件。新建模板不会继承这些运行数据。Git 已忽略看板、组织和个人记忆、环境变量文件、私有资源目录与历史 Notion 绑定。日常运行无需 Notion。
-
-**代码演化与故障恢复。** 默认允许有职权的岗位用 QuickJS 编写组织程序。程序失败时尝试恢复上个成功版本或停用，并留下修复提醒。独立入口 `guard.mjs` 首次运行时保存应急代码副本，主进程异常时尝试一次切换。恢复继续使用原看板和账本。
+**管理员维护服务**时，使用 `sudo systemctl stop walle` 暂停进程，使用 `sudo systemctl start walle` 启动。改动 `walle.env` 后执行 `sudo systemctl restart walle`。修改服务文件时须先执行 `sudo systemctl daemon-reload`。
 
 > [!WARNING]
-> **宿主源码自修改默认关闭。** 仅在隔离的部署环境中考虑启用 `WALLE_SELF_EDIT=1`。通过 `guard.mjs --work` 启动后，具有 `evolve` 职权的岗位可修改 TypeScript 运行副本。候选代码在装载时就可能产生副作用，拥有宿主进程的文件、网络和环境变量权限。请在进程外限制资金、凭据和数据访问。代码回退无法撤销外部影响，也无法保证恢复损坏的数据库。详见[恢复范围](ARCHITECTURE.md)。
+> `node walle.ts stop` 会清空待处理提醒、排队事件和唤醒计划。维护 VPS 请用 `systemctl stop`。若已清空计划，执行 `resume` 后需重新安排报备。
+
+### 备份与恢复
+
+先等待正在执行的外部操作结束。用管理员账号停止进程，将工作目录连同隐藏文件打包。以下命令不包含独立的 `walle.env`。
+
+```bash
+sudo systemctl stop walle &&
+sudo -u walle bash -c 'umask 077 && cd /home/walle && tar --exclude=team/node_modules -czf "team-$(date +%Y%m%d-%H%M%S).tar.gz" team'
+sudo systemctl start walle
+```
+
+把备份复制到受控的异机存储，独立保管密钥。恢复时先在空目录解包，核对文件归属，用 `walle` 用户在还原的 `team` 内执行 `npm ci --ignore-scripts`、`node walle.ts check local` 和 `node walle.ts direction`。确认旧实例已停止、历史回执与计划一致后，再让服务指向还原目录。
+
+**更新模板**只会改变 `~/walle`。已运行的 `~/team` 是独立副本。更新现有组织前先备份，在副本上验证代码、依赖和旧数据兼容性，保留原有 `.walle/`、`memory/` 与自定义资源。
+
+**代码演化**默认允许有职权的岗位在 QuickJS 中编写组织程序。`guard.mjs` 会保存可装载的应急副本，主程序异常退出时尝试切换一次。代码回退不会撤销账单、外部操作或数据变更。仅在隔离环境评估 `WALLE_SELF_EDIT=1`，启用后候选宿主代码能接触运行进程的文件、网络和凭据。详见[恢复限制](ARCHITECTURE.md#宿主代码改版与恢复)。
+
+## 常见问题
+
+| 现象 | 排查顺序 |
+| --- | --- |
+| 找不到组织记忆、提示目标已存在 | 检查 `pwd`。进入 `/home/walle/team`，从中断的步骤继续。模板目录缺少正式记忆是正常的。 |
+| 创建时没有出现问答 | 使用了 `--no-setup` 或没有交互终端。进入正式目录后手动运行 `setup`。 |
+| 终端能用，服务反复失败 | 检查 `sudo journalctl -u walle -n 50 --no-pager`。核对 Node 绝对路径、工作目录、文件归属和配置文件权限。修复后用 `sudo systemctl reset-failed walle` 和 `sudo systemctl restart walle`。 |
+| `agents` 显示 `limited` | 检查共享请求、Token、费用和角色限制。所有岗位共用模型预算，伙伴没有独立保留额度。 |
+| `agents` 显示 `failed` | 查看 `board` 与 `ledger`，检查接口地址、模型、鉴权、余额和原生工具支持。确认没有需要核实的外部副作用后，可用 `node walle.ts retry-work partner` 重排伙伴的失败提醒。 |
+| 服务运行却没有新报告 | 检查是否已暂停、是否设置每日提醒、UTC+8 是否到点、伙伴是否仍有额度。空闲岗位会休眠。`reports` 展示已发布的报告和答复。 |
+
+## 培养一个长期运行的组织
+
+给组织一个能反复观察的结果。沿用新人安装的例子，初始记录说明两人需要帮助。下一次试用后，把具体变化和反例交给伙伴。
+
+```bash
+node walle.ts feedback "新一轮三人都找到了安装目录，但仍有两人卡在权限提示。请结合原目标判断下一步。"
+node walle.ts learning
+```
+
+这条反馈说明“找到目录”有改善，“独立安装”仍需验证。可以隔一段时间问伙伴，**最近哪项做法改善了实际结果？依据在哪里？如果预算减半，建议放弃什么？** 对照任务交付、试验记录和消耗，观察组织能否保留有效经验、撤销失效制度，并在更换成员后继续工作。
+
+## 快速开始
+
+已有 Node.js 22.19+、npm 和 Git 时，可以在独立目录体验离线协作。部署过上述 VPS 的用户可直接从已有模板目录开始安装依赖，跳过克隆。
+
+```bash
+git clone https://github.com/moumoonl/walle.git &&
+cd walle &&
+npm ci --ignore-scripts &&
+npm run demo:parallel &&
+node demo-learning.ts
+```
+
+演示使用临时组织和脚本模型，无需 API Key。第一个演示中两个岗位并行核对字数，伙伴可以中途回复。第二个演示展示旧经验被反例推翻后怎样退出使用。要在本机创建真实组织，可执行 `node walle.ts new ../my-team`，完成[首次引导](#首次引导)后在新目录安装依赖。
 
 ## 继续探索
 
-- [架构与源码导航](ARCHITECTURE.md) · [岗位契约](src/contracts.ts) · [共享看板](src/board.ts)
-- [记忆与经验](memory/README.md) · [资源管理](RESOURCES.md) · [接入外部程序](resources/README.md)
-- `npm test` 运行离线回归测试，`node --test test/autonomy.test.ts` 单独验证岗位委托、程序演化与故障恢复。
-- `npm run demo` 演示外部工具交付，`node demo-resources.ts` 演示资源超限。
-- `npm run live:deepseek` 启动独立的本机验收页面，需要输入 Key，调用真实模型并产生费用。该示例与长期工作目录分开。
+| 想了解的内容 | 入口 |
+| --- | --- |
+| 初始化、伙伴交接与定时报备 | [引导源码](src/setup.ts) · [伙伴说明](roles/partner.md) · [引导测试](test/setup.test.ts) |
+| 任务领取、分工和生命周期 | [架构说明](ARCHITECTURE.md) · [共享看板](src/board.ts) · [岗位契约](src/contracts.ts) · [调度](src/work.ts) |
+| 模型、记忆与外部资源 | [Pi 循环](src/pi.ts) · [记忆索引](memory/README.md) · [费用与授权](RESOURCES.md) · [外部程序](resources/README.md) |
+| 回归测试与独立试用 | `npm test` 运行离线测试。`npm run live:deepseek` 打开独立本机验收页面，需 Key 并会产生模型费用。 |
 
 ## 许可证
 

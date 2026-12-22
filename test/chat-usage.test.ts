@@ -12,6 +12,28 @@ const reply = (usage?: unknown, content = '  已核对  ') => Response.json({
 })
 const execute = (usage?: unknown) => createChatAdapter(env, async () => reply(usage)).execute(work)
 
+test('DeepSeek 官方接口的引导和连续工具请求关闭思考，其他兼容端点不添加专有参数', async () => {
+  for (const origin of ['https://api.deepseek.com', 'https://api.deepseek.com.example.invalid', 'http://localhost:9000']) {
+    const bodies: { thinking?: unknown }[] = []
+    const adapter = createChatAdapter({ WALLE_CHAT_MODEL: 'deepseek-flash', WALLE_CHAT_URL: origin + '/chat/completions' },
+      async (_, options) => {
+        bodies.push(JSON.parse(String(options?.body)))
+        return reply(counts)
+      })
+    await adapter.execute({ ...work, mode: 'briefing' })
+    const tools = [{ name: 'check', description: '检查', parameters: { type: 'object' } }]
+    await adapter.execute({ ...work, tools })
+    await adapter.execute({ ...work, tools, history: [{
+      calls: [{ id: 'a', name: 'check', arguments: '{}' }], results: [{ id: 'a', content: '已完成' }],
+    }] })
+    assert.equal(bodies.length, 3)
+    for (const body of bodies) {
+      if (origin === 'https://api.deepseek.com') assert.deepEqual(body.thinking, { type: 'disabled' })
+      else assert.equal(Object.hasOwn(body, 'thinking'), false)
+    }
+  }
+})
+
 test('状态检查和估算不发请求，适配器描述不含地址、密钥和工作内容', () => {
   let calls = 0
   const send = async () => { calls++; return reply() }
