@@ -201,11 +201,15 @@ test('伙伴对话逐条关联回复，关闭输入后仍能收齐已经排队�
 
 test('首次对话可取消，确认后能直接调整预算和并发，不重复问目标', t => {
   const { run, read } = team(t)
-  const first = ['改善指南', '手册', '试用记录', '禁止发布', '100000', '', '18:30']
+  const first = ['改善指南', '手册', '试用记录', '禁止发布', '', '18:30']
   assert.match(run(['chat'], [...first, 'n']), /未更改/)
   assert.equal(read().operating, undefined)
   assert.equal(read().direction, undefined)
-  const out = run(['chat'], [...first, 'y', '/limits', '200000', '12', 'y', '/quit'])
+  const onboarding = run(['chat'], [...first, 'y', '/quit'])
+  assert.doesNotMatch(onboarding, /每天愿意投入|填正整数或 off|每日最多请求次数/)
+  assert.deepEqual(read().operating, { maxWorkers: 8 })
+  assert.equal(JSON.parse(run(['resources'])).model.dailyLimit, null)
+  const out = run(['chat'], ['/limits', '200000', '12', 'y', '/quit'])
   assert.match(out, /动态岗位并发上限 8/)
   assert.deepEqual(read().operating, { dailyTokens: 200000, maxWorkers: 12 })
   assert.equal(read().alarms.length, 1)
@@ -223,7 +227,7 @@ test('第九次咨询仍可执行，实测 Token 达标后暂停，离线调高�
     choices:[{message:{content:'小步试验'}}],usage:{prompt_tokens:20,completion_tokens:10}
   })`)
   const consult = (count: number) => run(['limits'], [...Array(count).fill('?'), '/quit'], modelEnv, ['--import', mock])
-  run(['chat'], ['改善指南', '手册', '试用', '禁止发布', '270', '8', 'off', 'y', '/quit'])
+  run(['chat'], ['改善指南', '手册', '试用', '禁止发布', '8', 'off', 'y', '/limits', '270', '8', 'y', '/quit'])
   assert.match(consult(10), /不允许咨询/)
   assert.equal(read().budget?.calls, 9)
   assert.equal(JSON.parse(run(['usage'])).today.tokens, 270)

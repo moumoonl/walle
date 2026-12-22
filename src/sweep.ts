@@ -60,6 +60,13 @@ export async function sweep(opts: Options) {
     try {
       text = await invokeModel(reg, job.ticket, job.request, edit => transact(root, page, edit))
     } catch {
+      const waiting = transact(root, page, b => {
+        if (b.resources?.ledger.findLast(row => row.id === job.ticket)?.code !== 'insufficient_balance') return false
+        const n = b.inbox.find(n => n.id === job.id && n.count === job.count)
+        if (n?.briefing?.at === job.at) delete n.briefing
+        return true
+      })
+      if (waiting) { summary.limited = true; continue }
       summary.failed++
     }
     const saved = transact(root, page, b => {

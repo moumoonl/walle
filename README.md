@@ -23,7 +23,7 @@ Walle 是一个面向长期目标的多智能体自治框架，旨在解决传�
 | 配置或更换 DeepSeek Key | `walle config` |
 | 和伙伴聊天，首次约定目标并启动 | `walle chat` |
 | 查看目标、重新讨论工作约定和报备 | `walle direction`、`walle setup` |
-| 调整每日 Token 预算和动态岗位并发上限 | `walle limits` |
+| 调整并发上限和可选的人工 Token 日限 | `walle limits` |
 | 刷新 DeepSeek 人民币余额、查看每日消耗和预计可用天数 | `walle balance` |
 | 查看服务状态、余额快照、今日用量、有效并发 | `walle status` |
 | [升级已有的一键部署](#已装旧版怎样升级) | 安装命令末尾使用 `bash -s -- upgrade` |
@@ -105,13 +105,13 @@ bash walle-vps.run
 
 执行 `walle chat`。先说清长期为谁改善什么结果、能提供什么资源、如何获得反馈、有哪些硬边界。接着商量投入和报备安排。
 
-- **每日 Token 预算**可输入 `? 按这个目标，第一周怎样试跑并评估消耗` 听取伙伴建议，再填正整数或显式填 `off`。普通填写在本地完成，`?` 会向模型发送目标、价值判断、用量、工具 ID 和本题问题，产生的用量会记账。
+- **资金安排**默认不设每日 Token 或请求次数上限。指挥官自行决定资金用途、工作节奏和内部预算制度。后台可能用完账户余额。普通填写在本地完成，输入 `?` 可向伙伴咨询，会产生模型用量。
 - **动态岗位并发上限**默认 8，指挥官初始最多同时安排 2 个，可自主调整到上限。伙伴和指挥官各有独立席位。输入 0 可以暂停派发动态岗位。讨论后用 `/limits` 调高或调低上限，无需重启。
 - **每天报备**可填 `18:30` 等 UTC+8 时间，回车默认 `off`。用 `walle reports` 查看报告，按需[接入飞书](#飞书私聊与主动汇报)。
 
 核对后输入 `y` 保存，再确认是否启动后台并开启开机自启。取消启动会保留已保存的约定，再次执行 `walle chat` 继续。启动后模型会收到相关工作上下文并可能持续产生费用。
 
-**预算怎样生效**　所有岗位按 UTC+8 共用当天实际记录的输入和输出 Token。达到预算或用量不明时，启用预算的组织会暂停新请求，排队任务保留。在途调用可能超出预算。`off` 关闭这项限制，默认没有每日请求次数限制。用 `walle status` 核对，`walle limits` 可离线调整。按 Token 估价需要配置单价，见[硬限制和计价](RESOURCES.md#模型预算)。
+如需额外约束，可用 `walle limits` 设置人工 Token 日限，`off` 关闭该项。显式配置的[宿主硬限](RESOURCES.md#模型预算)仍有效。
 
 ### 查看 DeepSeek 账户
 
@@ -120,6 +120,10 @@ bash walle-vps.run
 运行中的看门狗约每 10 分钟采样一次。首次查询建立基准，后续用总余额减少量估算消耗。近 7 个自然日累计至少 1 小时有效观测且有消耗后，才会估算还能运行几天。样本不足一天时波动可能很大。详见[人民币记账口径](RESOURCES.md#人民币余额与消耗)。
 
 专用账户中的人民币就是组织运行模型的资金。指挥官和伙伴会在工作上下文中看到资金摘要，所有岗位都可以在工作时调用只读工具 `check_balance` 查询最新余额。怎样安排任务、调整组织和使用资源由指挥官决定，余额变化不会自动改写你设定的预算。
+
+### 余额耗尽后自动恢复
+
+官方直连的余额耗尽、账户不可用或模型接口返回 [HTTP 402](https://api-docs.deepseek.com/zh-cn/quick_start/error_codes) 时，Walle 保留待办并暂停新的模型调用。保持后台服务运行，看门狗约每分钟复查。充值后也可用 `walle balance` 立即刷新。确认账户可用且人民币余额大于零后，系统通知指挥官一次，继续处理排队工作。查询失败不会解除等待。人工暂停、岗位停用和显式限额仍有效。
 
 ### 已装旧版怎样升级
 
@@ -133,7 +137,7 @@ curl -4fL --progress-bar https://raw.githubusercontent.com/moumoonl/walle/main/i
 
 升级后运行 `walle status` 检查服务。换用专用账号时，运行 `walle config` 输入新 Key。再运行 `walle balance` 检查人民币余额。原先未启动的服务保持停止，执行 `walle chat` 可继续引导。
 
-已保存的请求次数和并发硬限继续有效。可先用 `walle limits` 设定 Token 预算，再用 `walle config` 明确选择移除旧限制，随后用 `walle limits` 重新确定并发上限。
+升级会保留旧版显式设置的限额。用 `walle status` 核对。若仍有人工 Token 日限，用 `walle limits` 输入 `off`，回车保留并发并确认。若有旧版每日请求次数限制，运行 `walle config`，回车保留 Key，确认移除旧次数和旧并发限制。
 
 ### 飞书私聊与主动汇报
 
@@ -322,7 +326,7 @@ node --env-file="$HOME/walle.env" walle.ts setup --check
 应能看到本地 Pi 依赖、模型地址与名称已配置、密钥已设置、Token 用量和并发上限。此时“尚未设定长期目标”符合预期。`--check` 不发出模型请求，可手动执行 `node --env-file="$HOME/walle.env" walle.ts balance` 查询余额，模型工具调用要到试跑时才能验证。Walle 不会自行读取这个文件，手工运行与后台服务均通过 [Node 的 `--env-file` 参数](https://nodejs.org/api/cli.html#--env-filefile) 加载。终端里已导出的同名变量优先。
 
 - **接口**使用完整的 [DeepSeek Chat Completions 地址和模型名](https://api-docs.deepseek.com/)。Walle 调用 DeepSeek 官方接口时显式关闭[思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)，以便连续调用工具。其他兼容端点使用其自身默认设置。
-- **额度**按 UTC+8 自然日计算。示例未设每日请求次数限制。手动部署请在启动前用 `node --env-file="$HOME/walle.env" walle.ts limits` 设置每日 Token 预算和动态岗位并发上限。单项任务可能多次请求，次数不能折算成固定金额。请在服务商侧控制支出，按需配置 [Token、费用和工具额度](RESOURCES.md#模型预算)。
+- **额度**按 UTC+8 自然日计算。示例未设每日请求次数限制。需要额外的人工限制时，可用 `node --env-file="$HOME/walle.env" walle.ts limits` 设置每日 Token 预算和动态岗位并发上限。单项任务可能多次请求，次数不能折算成固定金额。请在服务商侧控制支出，按需配置 [Token、费用和工具额度](RESOURCES.md#模型预算)。
 - **权限**初始仅有内置模拟工具和已配置的模型。描述一种资源不会接通它。真实业务程序需要[单独注册与授权](resources/README.md)。宿主源码自修改保持关闭。
 
 ### 5. 和伙伴约定长期方向
@@ -509,6 +513,7 @@ sudo systemctl start walle
 | 找不到组织记忆、提示目标已存在 | 检查 `pwd`。进入 `/home/walle/team`，从中断的步骤继续。模板目录缺少正式记忆是正常的。 |
 | 创建时没有出现问答 | 使用了 `--no-setup` 或没有交互终端。进入正式目录后手动运行 `setup`。 |
 | 终端能用，服务反复失败 | 检查 `sudo journalctl -u walle -n 50 --no-pager`。核对 Node 绝对路径、工作目录、文件归属和配置文件权限。修复后用 `sudo systemctl reset-failed walle` 和 `sudo systemctl restart walle`。 |
+| `agents` 显示 `waiting_funds` | 保持服务运行，充值后用 `walle balance` 立即复查或等待自动恢复。 |
 | `agents` 显示 `limited` | 检查共享请求、Token、费用和角色限制。所有岗位共用模型预算，伙伴没有独立保留额度。 |
 | `agents` 显示 `failed` | 查看 `board` 与 `ledger`，检查接口地址、模型、鉴权、余额和原生工具支持。确认没有需要核实的外部副作用后，可用 `node walle.ts retry-work partner` 重排伙伴的失败提醒。 |
 | 服务运行却没有新报告 | 检查是否已暂停、是否设置每日提醒、UTC+8 是否到点、伙伴是否仍有额度。空闲岗位会休眠。`reports` 展示已发布的报告和答复。 |

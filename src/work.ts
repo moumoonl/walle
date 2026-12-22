@@ -65,7 +65,7 @@ export function checkReferences(b: Board, job: Job, decision: Decision) {
 }
 
 // 模型计费、运行时完成、看板采纳是三个独立事实，重试也不会抹掉前一次状态。
-export function outcome(b: Board, ticket: string, completed: boolean, work: 'saved' | 'failed' | 'stale') {
+export function outcome(b: Board, ticket: string, completed: boolean, work: 'saved' | 'failed' | 'stale' | 'waiting_funds') {
   const entry = b.resources?.ledger.findLast(row => row.id === ticket)
   if (!entry) throw Error('缺少工作回合账本记录。')
   entry.runtimeStatus = completed ? 'completed' : 'failed'
@@ -311,6 +311,10 @@ export async function workSweep(opts: WorkOptions) {
         if (s?.id !== sid) return true
         const at = now()
         change(b, ['leave', sid], at)
+        if (entry?.code === 'insufficient_balance') {
+          outcome(b, job.ticket, false, 'waiting_funds')
+          return 'waiting_funds'
+        }
         if (task.signal.aborted || err instanceof StaleDecision || at >= s.leaseUntil! || !unchanged(b, job) ||
             (err instanceof Error && err.message.startsWith('记忆版本冲突'))) return true
         outcome(b, job.ticket, completed, 'failed')
@@ -327,6 +331,7 @@ export async function workSweep(opts: WorkOptions) {
         }
         return false
       })
+      if (stale === 'waiting_funds') return
       if (stale) out.stale++
       else out.failed++
       // 常驻时新合并的消息应立即重读，真正失败的提醒已经由 workError 独立拦截。

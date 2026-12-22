@@ -1,10 +1,10 @@
-import { balanceView } from './balance.ts'
+import { balanceView, markInsufficientFunds, waitingForFunds } from './balance.ts'
 import { has } from '../contracts.ts'
 import type { Board } from '../board.ts'
 import { parallelism } from '../parallel.ts'
 import type { Registry } from './registry.ts'
 import type { ModelInput, Receipt, TokenUsage, PendingProgram } from './types.ts'
-import { defaultOutputLimit, ModelResponseError } from './types.ts'
+import { defaultOutputLimit, InsufficientFundsError, ModelResponseError } from './types.ts'
 import { available, reserve } from './budget.ts'
 import { dayOf, record, spent, state } from './ledger.ts'
 import { createMeter, estimateHold, exceedsBounds, fits, holdMeter, settleMeter } from './meter.ts'
@@ -40,7 +40,7 @@ export function catalog(reg: Registry, b: Board, now: number, role?: string, req
   const account = !role || role === 'commander' || role === 'partner' ? balanceView(b, reg.balance, now) : undefined
   const warnings = [
     ...(account?.stale ? ['余额缺失或过期，请核对最近成功采样时间'] : []),
-    ...(account?.available === false && !account.stale ? ['DeepSeek 账户当前不可用'] : []),
+    ...(waitingForFunds(b, reg.balance) ? ['等待 DeepSeek 账户恢复可用余额'] : []),
     ...(tokenTarget !== undefined && meter.tokens >= tokenTarget ? ['今日 Token 预算已用完'] : []),
     ...(calls >= callLimit ? ['共享调用次数已用完'] : []),
     ...(meter.blocked ? ['用量超出预估，停止请求'] : []),
@@ -63,7 +63,7 @@ export function catalog(reg: Registry, b: Board, now: number, role?: string, req
 
 export function canRequest(reg: Registry, b: Board, role: string, mode: ModelInput['mode'], at: number, limit = Infinity) {
   limit = Math.min(limit, reg.callLimit ?? limit)
-  if (b.paused || b.seats[role].suspended || !available(b, role, at, limit)) return false
+  if (b.paused || waitingForFunds(b, reg.balance) || b.seats[role].suspended || !available(b, role, at, limit)) return false
   if (customDenial(reg, b, role, 'llm', mode, 1, limit, at)) return false
   const meter = currentMeter(b, dayOf(b, at))
   // 日预算按模型已回报的实际用量判断。并行在途请求仍会结算，硬限继续逐次预留。
@@ -118,16 +118,22 @@ export async function invokeModel(reg: Registry, id: string, input: ModelInput, 
 export async function invokeMetered(reg: Registry, id: string, input: ModelInput, edit: (fn: (b: Board) => void) => void) {
   let result
   let context: import('../context-usage.ts').ContextSize | undefined
-  function settle(status: 'ok' | 'failed', usage?: TokenUsage) {
+  function settle(status: 'ok' | 'failed', usage?: TokenUsage, insufficient = false) {
     edit(b => {
-      settleModel(b, id, status, usage)
-      if (context) b.resources!.ledger.findLast(r => r.id === id)!.context = context
+      // HTTP 402 在推理前拒绝，仍记一次请求，并退回未使用的 Token 和费用预留。
+      settleModel(b, id, status, insufficient ? { input: 0, output: 0, cached: 0 } : usage)
+      const row = b.resources!.ledger.findLast(r => r.id === id)!
+      if (insufficient && reg.balance) {
+        row.code = 'insufficient_balance'
+        markInsufficientFunds(b, reg.balance)
+      }
+      if (context) row.context = context
     })
   }
   try {
     result = await reg.model.execute({ ...input, onContext: size => { context = size } })
   } catch (error) {
-    settle('failed', error instanceof ModelResponseError ? error.usage : undefined)
+    settle('failed', error instanceof ModelResponseError ? error.usage : undefined, !!reg.balance && error instanceof InsufficientFundsError)
     throw error
   }
   settle('ok', result.usage)

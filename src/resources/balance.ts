@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { BalanceSource, CnyBalance } from '../../adapters/llm/deepseek-balance.ts'
 import type { Board } from '../board.ts'
 import { transact } from '../store.ts'
+import { notify } from '../wake.ts'
 import { state } from './ledger.ts'
 
 const minute = 60_000
@@ -15,8 +16,38 @@ const round = (n: number) => Number(n.toFixed(10))
 type Daily = { day: string, spent: number, observedMs: number, skipped: number }
 type Sample = CnyBalance & { at: number }
 export type BalanceHistory = {
+  rejected?: true, recoveryDue?: true,
   last?: Sample, daily: Daily[], unallocated: number, error?: string,
   pending?: { id: string, until: number }, attempted?: number
+}
+
+function accountHistory(b: Board, source: BalanceSource) {
+  const accounts = state(b).balanceHistory ??= {}
+  return accounts[source.scope] ??= { daily: [], unallocated: 0 }
+}
+
+// 只依据已确认的余额或模型拒付状态阻止新请求，查询超时不会自行停工或解锁。
+function exhausted(history?: BalanceHistory) {
+  return !!history?.rejected || (!!history?.last && (!history.last.available || history.last.total <= 0))
+}
+
+export function waitingForFunds(b: Board, source?: Pick<BalanceSource, 'scope'>) {
+  return !!source && exhausted(b.resources?.balanceHistory?.[source.scope])
+}
+
+export function markInsufficientFunds(b: Board, source: BalanceSource) {
+  const history = accountHistory(b, source)
+  history.rejected = true
+  delete history.recoveryDue
+  // 不能让拒付前已经飞出的余额查询解除等待。
+  delete history.pending
+}
+
+function deliverRecovery(b: Board, history: BalanceHistory, at: number) {
+  if (!history.recoveryDue || b.paused || b.stopped || exhausted(history)) return
+  notify(b, 'commander', 'funds_restored',
+    'DeepSeek 专用账户资金已恢复。请核对最新余额、待办和已有回执，自主决定后续投入。', at)
+  delete history.recoveryDue
 }
 
 // 专用人民币账户以可用总余额的减少量记账。按成功采样的结束日归集，不冲减充值前的消耗。
@@ -27,6 +58,7 @@ function addSample(history: BalanceHistory, sample: Sample) {
     return
   }
   history.last = sample
+  delete history.rejected
   const today = date(sample.at)
   if (history.daily.at(-1)?.day !== today) history.daily.push({ day: today, spent: 0, observedMs: 0, skipped: 0 })
   if (!previous) return
@@ -51,11 +83,11 @@ export async function refreshBalance(root: string, page: string, source: Balance
   const claimed = transact(root, page, b => {
     if (!manual && (b.paused || signal?.aborted)) return false
     const at = now()
-    const resources = state(b)
-    const accounts = resources.balanceHistory ??= {}
-    const history = accounts[source.scope] ??= { daily: [], unallocated: 0 }
+    const history = accountHistory(b, source)
+    deliverRecovery(b, history, at)
     if (history.pending && history.pending.until > at) return history.pending.id
-    if (!manual && history.attempted !== undefined && at - history.attempted < period) return false
+    const interval = exhausted(history) ? minute : period
+    if (!manual && history.attempted !== undefined && at >= history.attempted && at - history.attempted < interval) return false
     history.pending = { id, until: at + 15_000 }
     history.attempted = at
     return true
@@ -76,8 +108,13 @@ export async function refreshBalance(root: string, page: string, source: Balance
     delete history.pending
     if ('error' in result) history.error = result.error
     else {
+      const wasEmpty = exhausted(history)
+      const at = now()
       delete history.error
-      addSample(history, { ...result, at: now() })
+      addSample(history, { ...result, at })
+      if (exhausted(history)) delete history.recoveryDue
+      else if (wasEmpty && !b.stopped) history.recoveryDue = true
+      deliverRecovery(b, history, at)
     }
   })
 }
@@ -87,7 +124,7 @@ export function balanceView(b: Board, source: BalanceSource | undefined, now: nu
   const history = b.resources?.balanceHistory?.[source.scope]
   const sample = history?.last
   const refreshing = history?.pending && history.pending.until > now
-  const stale = !sample || !!refreshing || !!history?.error || sample.at > now || now - sample.at > 3 * period
+  const stale = !sample || !!history?.rejected || !!refreshing || !!history?.error || sample.at > now || now - sample.at > 3 * period
   const today = date(now)
   const daily = history?.daily.filter(row => row.day >= date(now - 6 * day) && row.day <= today) ?? []
   const current = daily.find(r => r.day === today)
@@ -101,6 +138,7 @@ export function balanceView(b: Board, source: BalanceSource | undefined, now: nu
   }
   return {
     provider: 'DeepSeek', currency: 'CNY', stale, error: refreshing ? '余额刷新中' : history?.error,
+    waitingForFunds: exhausted(history),
     asOf: sample ? new Date(sample.at).toISOString() : null, available: sample?.available ?? null,
     balance: sample?.total ?? null, granted: sample?.granted, toppedUp: sample?.toppedUp,
     todaySpent: current?.observedMs ? current.spent : null, dailyAverage: average,
@@ -115,7 +153,7 @@ export function balanceText(view: ReturnType<typeof balanceView>) {
   if (!view) return '余额查询需要配置 DeepSeek 官方直连接口和 Key。'
   const lines = ['DeepSeek 人民币账户 · ' + (view.asOf ?? '暂无成功采样') +
     (view.error ? ' · ' + view.error : '') + (view.stale ? ' · 数据缺失或已过期' : '')]
-  if (view.available === false) lines.push('最近一次查询显示账户不可用。')
+  if (view.waitingForFunds) lines.push('等待充值 · 暂停新模型请求。看门狗运行时会复查，确认余额恢复后自动唤醒。')
   if (view.balance !== null) {
     lines.push('余额 ' + view.balance + ' 元（充值 ' + view.toppedUp + ' 元，赠金 ' + view.granted + ' 元）',
       '今日消耗 ' + (view.todaySpent === null ? '待采样' : view.todaySpent + ' 元') +

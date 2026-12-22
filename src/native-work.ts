@@ -262,6 +262,11 @@ export async function runSeat(first: Job, signal: AbortSignal, opts: WorkOptions
       if (row?.status === 'reserved') settleModel(b, job.ticket, 'failed')
       const current = b.seats[role]?.session?.id === sid
       if (current) change(b, ['leave', sid], at)
+      if (row?.code === 'insufficient_balance') {
+        outcome(b, job.ticket, false, 'waiting_funds')
+        // 保留尚未确认的提醒，已执行的工具和回执仍然在看板上。
+        return 'waiting_funds'
+      }
       const stale = signal.aborted || b.paused || !current || err instanceof StaleDecision
       outcome(b, job.ticket, completed, stale ? 'stale' : 'failed')
       if (!stale) {
@@ -273,6 +278,7 @@ export async function runSeat(first: Job, signal: AbortSignal, opts: WorkOptions
       }
       return stale
     })
+    if (stale === 'waiting_funds') return
     if (stale) counts.stale++
     else counts.failed++
   }

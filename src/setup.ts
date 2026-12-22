@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 import { change, emptyBoard, type Board } from './board.ts'
 import { roleGuide } from './context.ts'
-import { balanceText } from './resources/balance.ts'
+import { balanceText, waitingForFunds } from './resources/balance.ts'
 import { catalog, invokeModel, reserveModel } from './resources/gateway.ts'
 import { createRegistry, type Registry } from './resources/registry.ts'
 import { transact } from './store.ts'
@@ -60,7 +60,7 @@ function budgetSummary({ model, parallelism }: ReturnType<typeof catalog>) {
   const cost = model.meter.costMicros === undefined ? '' : '，已计价部分 ' + model.meter.costMicros / 1_000_000
   return [
     '今日已记录 ' + model.meter.tokens + ' Token（输入 ' + model.meter.input + '，输出 ' + model.meter.output + '）' + cost +
-      '，每日 Token 预算 ' + (model.tokenTarget ?? '未设置') + '，按 UTC+8 计日',
+      '，人工 Token 日限 ' + (model.tokenTarget ?? '关闭') + '，按 UTC+8 计日',
     calls + '，动态岗位并发上限 ' + parallelism.max + '，当前调度上限 ' + parallelism.limit + '，工作中 ' + parallelism.active.length,
   ].join('\n')
 }
@@ -102,6 +102,7 @@ async function consult(root: string, page: string, reg: Registry, draft: Partial
     payload: JSON.stringify({ goal: draft.goal, value: draft.value, topic, question, budget, tools: [...reg.tools.keys()] }),
   }
   const id = edit(b => reserveModel(reg, b, 'partner', input, Date.now()))
+  if (!id && edit(b => waitingForFunds(b, reg.balance))) return '当前等待充值，可以继续离线填写。'
   if (!id) return '当前额度、暂停状态或资源策略不允许咨询，可以继续离线填写。'
   try {
     const answer = await invokeModel(reg, id, input, edit)
@@ -185,8 +186,13 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
     }
     let operating = original.operating
     if (limits || first) {
-      console.log('所有岗位共用每日 Token 预算。已记录的输入和输出达到预算或用量不明时，暂停新请求。')
-      console.log('已发出的请求可能超出预算。off 表示不设这项限制，后台可持续产生费用，硬限另计。')
+      if (limits) {
+        console.log('仅在你需要额外限制时设置每日 Token 预算。off 关闭这项限制，宿主硬限另计。')
+        console.log('设置后，已记录用量达标或用量不明时暂停新请求，在途请求仍会结算。')
+      } else {
+        console.log('默认不设每日 Token 或请求次数上限。资金安排由指挥官决定，后台可能用完账户余额。')
+        if (reg.balance) console.log('余额耗尽后看门狗继续运行，确认资金恢复后自动唤醒。')
+      }
       const amount = async (label: string, fallback: string, workers = false) => {
         for (;;) {
           const value = await ask(label, fallback, label)
@@ -199,7 +205,9 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
           } else console.log(workers ? '请填非负整数。' : '请填正整数或 off。')
         }
       }
-      const tokens = await amount('每天愿意投入多少 Token？填正整数或 off', operating ? String(operating.dailyTokens ?? 'off') : '')
+      const tokens = limits
+        ? await amount('可选的每日 Token 上限，填正整数或 off', String(operating?.dailyTokens ?? 'off'))
+        : operating?.dailyTokens ?? 'off'
       if (tokens === undefined) return cancelled
       const workers = await amount('动态岗位最多同时工作几个？指挥官决定实际并发，0 暂停动态岗位', String(info.parallelism.max), true)
       if (typeof workers !== 'number') return cancelled
@@ -220,7 +228,8 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
       break
     }
     console.log('\n请核对本次约定')
-    if (operating) console.log('每日 Token 预算 ' + (operating.dailyTokens ?? '不设限') + '，动态岗位并发上限 ' + operating.maxWorkers)
+    if (operating) console.log('动态岗位并发上限 ' + operating.maxWorkers +
+      (limits || operating.dailyTokens !== undefined ? '，人工 Token 日限 ' + (operating.dailyTokens ?? '关闭') : ''))
     if (limits) {
       const answer = await ask('保存预算和并发上限？后台可能立即恢复模型调用。输入 y 或 确认', 'n')
       if (!answer || !/^(y|yes|确认)$/i.test(answer)) return cancelled

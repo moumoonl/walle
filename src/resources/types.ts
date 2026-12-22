@@ -20,6 +20,7 @@ export class ModelResponseError extends Error {
     this.usage = usage
   }
 }
+export class InsufficientFundsError extends ModelResponseError {}
 export type ToolInput = { capability: string, text: string }
 export type ResourceDescriptor = {
   id: string, name: string, kind: 'model' | 'tool', capabilities: readonly string[]
@@ -68,7 +69,7 @@ export type LedgerEntry = {
   piRun?: string
   piStep?: number
   runtimeStatus?: 'completed' | 'failed'
-  workStatus?: 'saved' | 'failed' | 'stale'
+  workStatus?: 'saved' | 'failed' | 'stale' | 'waiting_funds'
   workError?: string
   correctionOf?: string
   id: string, at: string, day: string, resource: string, capability: string, role: string, member: string,

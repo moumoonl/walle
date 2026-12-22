@@ -183,3 +183,85 @@ test('岗位可在 Pi 循环中按需刷新资金，读取成功和故障回执�
   assert.equal(board.operating, undefined)
   assert.equal(board.parallel, undefined)
 })
+
+test('资金耗尽时阻止工作和简报，失败查询不解锁，跨进程恢复仅通知一次且保留手动暂停', async t => {
+  const root = freshProject(directory(t))
+  let time = Date.parse('2026-12-25T09:00:00+08:00')
+  let amount = '0'
+  let probes = 0
+  const source = () => deepSeekBalance(env, async () => {
+    probes++
+    return amount === 'error' ? new Response(null, { status: 503 }) : result(amount)
+  })!
+  const reg = createRegistry({ env, balance: source() })
+  const check = (manual = false) => refreshBalance(root, page, source(), { now: () => time, manual })
+  const read = () => transact(root, page, b => b)
+  transact(root, page, b => { b.seats.commander.boot = false })
+  await check()
+  const { canRequest } = await import('../src/resources/gateway.ts')
+  assert.equal(canRequest(reg, read(), 'commander', 'work', time), false)
+  assert.equal(canRequest(reg, read(), 'partner', 'briefing', time), false)
+  assert.equal(read().paused, false)
+  amount = 'error'
+  time += 60_000
+  await check()
+  assert.equal(probes, 2)
+  assert.equal(canRequest(reg, read(), 'commander', 'work', time), false)
+  amount = '28'
+  time += 60_000
+  await Promise.all([check(), check()])
+  await check(true)
+  assert.equal(canRequest(reg, read(), 'commander', 'work', time), true)
+  assert.deepEqual(read().inbox.map(n => [n.role, n.cause, n.count]), [['commander', 'funds_restored', 1]])
+  amount = '0'
+  await check(true)
+  transact(root, page, b => { b.paused = true; b.inbox = [] })
+  amount = '2'
+  await check(true)
+  assert.equal(read().paused, true)
+  assert.equal(read().inbox.length, 0)
+  assert.equal(canRequest(reg, read(), 'commander', 'work', time), false)
+  transact(root, page, b => { b.paused = false })
+  await check()
+  assert.equal(read().inbox[0].cause, 'funds_restored')
+  assert.equal(read().budget, undefined)
+})
+
+test('Pi 遇到 DeepSeek 402 保留未确认提醒和已提交工具，充值后可继续且不冲减人工上限', async t => {
+  const root = freshProject(directory(t))
+  let call = 0
+  const balance = deepSeekBalance(env, async () => result('20'))!
+  const model = createChatAdapter(env, async () => {
+    call++
+    if (call === 2) return new Response('private-error', { status: 402 })
+    const message = call === 1 ? { content: null, tool_calls: [{ id: 'create', type: 'function',
+      function: { name: 'create_role', arguments: JSON.stringify({role:'editor', duty:'整理材料'}) } }] } : { content: '已完成' }
+    return Response.json({ choices: [{ message, finish_reason: call === 1 ? 'tool_calls' : 'stop' }],
+      usage: { prompt_tokens: 30, completion_tokens: 5 } })
+  })
+  const resources = createRegistry({ env, model, balance })
+  const read = () => transact(root, page, b => b)
+  transact(root, page, b => { b.operating = { dailyTokens: 5000, maxWorkers: 8 } })
+  const run = () => watch({ root, page, resources, signal: new AbortController().signal, work: true, once: true })
+  await run()
+  const b = read()
+  const snapshot = catalog(resources, b, Date.now())
+  assert.equal(call, 2)
+  assert.equal(snapshot.model.account?.waitingForFunds, true)
+  assert.equal(b.resources?.ledger.at(-1)?.code, 'insufficient_balance')
+  assert.equal(b.resources?.ledger.at(-1)?.workStatus, 'waiting_funds')
+  assert.equal(snapshot.model.meter.tokens, 35)
+  assert.equal(snapshot.model.meter.unknown, 0)
+  assert.equal(b.seats.commander.session, undefined)
+  assert.ok(b.inbox.some(n => n.role === 'commander' && !n.workError))
+  assert.doesNotMatch(JSON.stringify(b), /private-error/)
+  await run()
+  assert.equal(call, 2)
+  await refreshBalance(root, page, balance, {manual:true})
+  await run()
+  assert.equal(call, 3)
+  assert.equal(read().staffing?.length, 1)
+  assert.equal(read().inbox.length, 0)
+  assert.equal(read().operating?.dailyTokens, 5000)
+  assert.equal(catalog(resources, read(), Date.now()).model.meter.tokens, 70)
+})

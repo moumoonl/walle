@@ -1,6 +1,6 @@
 import { isIPv4 } from 'node:net'
 import { measureContext } from '../../src/context-usage.ts'
-import { defaultOutputLimit as maxOutputTokens, ModelResponseError, type ModelAdapter, type ModelInput,
+import { defaultOutputLimit as maxOutputTokens, InsufficientFundsError, ModelResponseError, type ModelAdapter, type ModelInput,
   type ResourceResult, type TokenUsage, type ToolCall } from '../../src/resources/types.ts'
 
 export { maxOutputTokens }
@@ -151,6 +151,9 @@ async function ask(input: ModelInput, env: NodeJS.ProcessEnv, send: typeof fetch
         ...wire,
       }),
     })
+    if (response.status === 402 && !response.redirected && new URL(url).origin === 'https://api.deepseek.com') {
+      throw new InsufficientFundsError('DeepSeek 余额不足，等待充值。')
+    }
     const result = await readMessage(response)
     usage = result.usage
     const { message, finish_reason: finish } = result.choice
@@ -169,7 +172,8 @@ async function ask(input: ModelInput, env: NodeJS.ProcessEnv, send: typeof fetch
       checkCalls(output.toolCalls, key)
     }
     return output
-  } catch {
+  } catch (error) {
+    if (error instanceof InsufficientFundsError) throw error
     // 不把上游错误或原始响应写进本地记录。
     throw new ModelResponseError(kind + (signal.aborted ? '请求超时。' : '请求失败或返回了无效文本。'), usage)
   }

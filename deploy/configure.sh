@@ -40,8 +40,8 @@ done
 drop_limits=no
 if [[ -n $calls || -n $workers ]]; then
   echo "检测到旧配置中的硬限制。每日请求次数 ${calls:-未设}，动态岗位并发 ${workers:-未设}。"
-  echo '移除后如未另设预算，后台可持续产生费用。建议先用 walle limits 约定预算。'
-  read -r -p '移除这两项旧限制，改由对话管理 Token 预算和并发？默认保留 [y/N] > ' confirm || exit 2
+  echo '移除后由指挥官安排投入，后台可能用完账户余额。人工设置的其他上限会保留。'
+  read -r -p '移除这两项旧限制，由指挥官安排投入和并发？默认保留 [y/N] > ' confirm || exit 2
   [[ $confirm != /quit ]] || exit 2
   if [[ $confirm == y || $confirm == Y || $confirm == 确认 ]]; then drop_limits=yes; fi
 fi

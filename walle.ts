@@ -14,7 +14,7 @@ import { tuples } from './src/decision.ts'
 import { visibleNotes } from './src/notes.ts'
 import { transact } from './src/store.ts'
 import { containsCredential, firstVisit, interactive, setup, terminalInput } from './src/setup.ts'
-import { balanceText, balanceView, refreshBalance } from './src/resources/balance.ts'
+import { balanceText, balanceView, refreshBalance, waitingForFunds } from './src/resources/balance.ts'
 import { canRequest, catalog } from './src/resources/gateway.ts'
 import { contextUsage } from './src/context-usage.ts'
 import { createRegistry } from './src/resources/registry.ts'
@@ -149,6 +149,9 @@ async function feedbackAndWait(message: string) {
         return { id, status: pending.length ? 'failed' : 'unanswered' }
       }
       if (!b.seats.partner.session && !canRequest(reg, b, 'partner', 'work', Date.now())) {
+        if (waitingForFunds(b, reg.balance)) {
+          return { id, status: 'limited', message: '反馈已排队。当前等待充值，看门狗确认资金恢复后会自动唤醒。可用 /balance 刷新。' }
+        }
         return { id, status: 'limited', message: '反馈已排队。请用 /resources 核对额度和限制，/limits 可本地调整预算。' }
       }
     })

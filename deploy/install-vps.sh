@@ -113,5 +113,5 @@ else
 fi
 echo '下一步'
 echo '  walle config    配置 DeepSeek 密钥'
-echo '  walle chat      首次约定目标、预算和汇报方式，确认后启动'
+echo '  walle chat      首次约定目标、并发和汇报方式，确认后启动'
 echo '  walle help      查看常用命令'
