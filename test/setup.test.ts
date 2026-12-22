@@ -198,3 +198,37 @@ test('伙伴对话逐条关联回复，关闭输入后仍能收齐已经排队�
     await closed
   }
 })
+
+test('首次对话可取消，确认后能直接调整预算和并发，不重复问目标', t => {
+  const { run, read } = team(t)
+  const first = ['改善指南', '手册', '试用记录', '禁止发布', '100000', '', '18:30']
+  assert.match(run(['chat'], [...first, 'n']), /未更改/)
+  assert.equal(read().operating, undefined)
+  assert.equal(read().direction, undefined)
+  const out = run(['chat'], [...first, 'y', '/limits', '200000', '12', 'y', '/quit'])
+  assert.match(out, /动态岗位并发上限 8/)
+  assert.deepEqual(read().operating, { dailyTokens: 200000, maxWorkers: 12 })
+  assert.equal(read().alarms.length, 1)
+  assert.doesNotMatch(run(['chat'], ['/limits', 'off', '0', 'y', '/quit']), /第一次和伙伴/)
+  assert.deepEqual(read().operating, { maxWorkers: 0 })
+  assert.equal(read().direction?.goal, '改善指南')
+  assert.equal(read().budget, undefined)
+  assert.equal(read().cards.length, 0)
+})
+
+test('第九次咨询仍可执行，实测 Token 达标后暂停，离线调高后可继续', t => {
+  const { run, read, root } = team(t)
+  const mock = join(root, 'mock.mjs')
+  writeFileSync(mock, `globalThis.fetch = async () => Response.json({
+    choices:[{message:{content:'小步试验'}}],usage:{prompt_tokens:20,completion_tokens:10}
+  })`)
+  const consult = (count: number) => run(['limits'], [...Array(count).fill('?'), '/quit'], modelEnv, ['--import', mock])
+  run(['chat'], ['改善指南', '手册', '试用', '禁止发布', '270', '8', 'off', 'y', '/quit'])
+  assert.match(consult(10), /不允许咨询/)
+  assert.equal(read().budget?.calls, 9)
+  assert.equal(JSON.parse(run(['usage'])).today.tokens, 270)
+  assert.match(run(['chat'], ['收到反馈了吗', '/limits', '500', '3', 'y', '/quit']), /反馈已排队/)
+  assert.match(consult(1), /小步试验/)
+  assert.equal(read().budget?.calls, 10)
+  assert.equal(read().cards.length, 1)
+})

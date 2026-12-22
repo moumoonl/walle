@@ -115,7 +115,7 @@ export function monitor(root: string, account: string, reg: Registry, service?: 
       if (service === 'stopped' && b.cards.some(c => c.stage === 'ready' && c.notes[0]?.by === 'human')) {
         alert('stopped', '工作服务已停止。反馈已记录，启动 walle start 后才能处理。')
       }
-      if (!b.paused && !b.seats.partner.suspended && !canRequest(reg, b, 'partner', 'work', now, reg.callLimit ?? 8)) {
+      if (!b.paused && !b.seats.partner.suspended && !canRequest(reg, b, 'partner', 'work', now)) {
         alert('budget', '伙伴当前无法申请下一次模型调用。请用 walle usage 核对共享额度、用量和预留。')
       }
       if (b.inbox.some(n => n.workError)) alert('work', '有岗位工作失败。请用 walle agents 核对失败与待处理任务。')

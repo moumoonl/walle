@@ -32,8 +32,8 @@ export function createRegistry(options: {
   if (calls !== undefined && (!/^\d+$/.test(calls) || !Number.isSafeInteger(Number(calls)) || Number(calls) < 1)) {
     throw Error('WALLE_CHAT_DAILY_LIMIT 须为正整数。')
   }
-  const workers = env.WALLE_MAX_WORKERS ?? '4'
-  if (!/^\d+$/.test(workers) || !Number.isSafeInteger(Number(workers))) throw Error('WALLE_MAX_WORKERS 须为非负整数。')
+  const workers = env.WALLE_MAX_WORKERS
+  if (workers !== undefined && (!/^\d+$/.test(workers) || !Number.isSafeInteger(Number(workers)))) throw Error('WALLE_MAX_WORKERS 须为非负整数。')
   const raw = env.WALLE_SIMULATOR_DAILY_LIMIT ?? '8'
   if (!/^\d+$/.test(raw)) throw Error('WALLE_SIMULATOR_DAILY_LIMIT 须为非负整数。')
   const tools = new Map<string, ToolRegistration>()
@@ -46,7 +46,7 @@ export function createRegistry(options: {
     if (!Number.isSafeInteger(entry.dailyLimit) || entry.dailyLimit < 0) throw Error('资源日限额无效。')
     tools.set(d.id, entry)
   }
-  return { model, tools, maxWorkers: Number(workers), callLimit: calls === undefined ? undefined : Number(calls),
+  return { model, tools, maxWorkers: workers === undefined ? undefined : Number(workers), callLimit: calls === undefined ? undefined : Number(calls),
     policies: options.policies ?? [], meter: meterConfig(env) }
 }
 

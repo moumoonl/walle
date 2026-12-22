@@ -25,7 +25,7 @@ test('默认并发数受宿主约束，降低硬上限不改写指挥官的历�
   }
   const b = emptyBoard()
   assert.deepEqual(catalog(createRegistry(), b, now).parallelism, {
-    max: 4, requested: 2, limit: 2, active: [], available: 2, queued: [],
+    max: 8, requested: 2, limit: 2, active: [], available: 2, queued: [],
   })
   assert.equal(catalog(registry('1'), b, now).parallelism.limit, 1)
   const sid = register(b, 'commander')

@@ -47,6 +47,7 @@ export type Board = {
   events?: EventJob[]
   lastPulse?: number
   programLog?: { name: string, version: number, at: string, event: string, status: string, detail?: string }[]
+  operating?: { dailyTokens?: number, maxWorkers: number }
   parallel?: number
   parallelHistory?: (
     | { at: string, by: string, action: 'parallel', previous: number, requested: number, max: number }
@@ -351,7 +352,7 @@ function act(b: Board, role: Role, sid: string, action: string, values: string[]
   if (action === 'parallel') {
     requirePower(b, role, 'staff')
     requireArgs(values, 1)
-    const max = (resources ?? createRegistry()).maxWorkers
+    const { max } = parallelism(b, (resources ?? createRegistry()).maxWorkers)
     const requested = Number(values[0])
     if (!/^\d+$/.test(values[0]) || !Number.isSafeInteger(requested) || requested > max) {
       throw Error('动态岗位并发数须为 0 到 ' + max + ' 的整数。')

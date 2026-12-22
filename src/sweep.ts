@@ -20,9 +20,9 @@ type Options = {
 export async function sweep(opts: Options) {
   const { root, page, start, now = Date.now, model } = opts
   if (model && opts.resources) throw Error('请仅提供模型回调或资源注册表。')
-  const dailyLimit = Math.min(opts.dailyLimit ?? opts.resources?.callLimit ?? 8, opts.resources?.callLimit ?? Infinity)
+  const dailyLimit = Math.min(opts.dailyLimit ?? Infinity, opts.resources?.callLimit ?? Infinity)
   const reg = opts.resources ?? (model && offlineRegistry(model))
-  if (reg && (!Number.isSafeInteger(dailyLimit) || dailyLimit < 1)) throw Error('每日简报调用上限必须为正整数。')
+  if (reg && (opts.dailyLimit !== undefined && !Number.isSafeInteger(opts.dailyLimit) || dailyLimit < 1)) throw Error('每日简报调用上限必须为正整数。')
   const first = transact(root, page, b => {
     const time = now()
     if (start) startup(b, time)

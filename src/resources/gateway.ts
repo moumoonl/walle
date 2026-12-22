@@ -18,7 +18,9 @@ function currentMeter(b: Board, day: string) {
   return value
 }
 
-export function catalog(reg: Registry, b: Board, now: number, role?: string, callLimit = reg.callLimit ?? 8) {
+export function catalog(reg: Registry, b: Board, now: number, role?: string, requested = Infinity) {
+  const callLimit = Math.min(requested, reg.callLimit ?? Infinity)
+  const tokenTarget = b.operating?.dailyTokens
   const day = dayOf(b, now)
   const calls = b.budget?.day === day ? b.budget.calls : 0
   const global = !role || has(b, role, 'resources') || role === 'partner'
@@ -35,6 +37,7 @@ export function catalog(reg: Registry, b: Board, now: number, role?: string, cal
   }
   const meter = currentMeter(b,day)
   const warnings = [
+    ...(tokenTarget !== undefined && meter.tokens >= tokenTarget ? ['今日 Token 预算已用完'] : []),
     ...(calls >= callLimit ? ['共享调用次数已用完'] : []),
     ...(meter.blocked ? ['用量超出预估，停止请求'] : []),
     ...(meter.unknown ? ['存在未确认用量，请核对供应商账单'] : []),
@@ -44,7 +47,8 @@ export function catalog(reg: Registry, b: Board, now: number, role?: string, cal
     warnings,
     day, parallelism: parallelism(b, reg.maxWorkers),
     model: { ...reg.model.descriptor, status: reg.model.status(), meter,
-      dailyLimit: callLimit, used: calls, remaining: Math.max(0, callLimit - calls),
+      dailyLimit: Number.isFinite(callLimit) ? callLimit : null, used: calls,
+      remaining: Number.isFinite(callLimit) ? Math.max(0, callLimit - calls) : null, tokenTarget,
       dailyTokens: reg.meter.dailyTokens, dailyMicros: reg.meter.dailyMicros },
     tools, grants: grants.map(g => {
       const used = spent(b, day, g.resource, g.role, g.capability)
@@ -53,16 +57,19 @@ export function catalog(reg: Registry, b: Board, now: number, role?: string, cal
   }
 }
 
-export function canRequest(reg: Registry, b: Board, role: string, mode: ModelInput['mode'], at: number, limit: number) {
+export function canRequest(reg: Registry, b: Board, role: string, mode: ModelInput['mode'], at: number, limit = Infinity) {
   limit = Math.min(limit, reg.callLimit ?? limit)
   if (b.paused || b.seats[role].suspended || !available(b, role, at, limit)) return false
   if (customDenial(reg, b, role, 'llm', mode, 1, limit, at)) return false
   const meter = currentMeter(b, dayOf(b, at))
+  // 日预算按模型已回报的实际用量判断。并行在途请求仍会结算，硬限继续逐次预留。
+  const target = b.operating?.dailyTokens
+  if (target !== undefined && (meter.tokens >= target || meter.unknown > 0)) return false
   return fits(meter, estimateHold(reg.meter, (reg.model.maxOutputTokens ?? defaultOutputLimit)(mode)), reg.meter)
 }
 
 // 在取得岗位的同一写事务里扣次数、预留用量。模型请求必须等事务提交后再发。
-export function reserveModel(reg: Registry, b: Board, role: string, input: ModelInput, at: number, limit: number) {
+export function reserveModel(reg: Registry, b: Board, role: string, input: ModelInput, at: number, limit = Infinity) {
   if (reg.model.status() !== 'ready' || !reg.model.descriptor.capabilities.includes(input.mode)) {
     throw Error('请检查模型接入配置与能力。')
   }

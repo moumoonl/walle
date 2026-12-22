@@ -6,8 +6,8 @@ umask 077
 cd "$HOME/team"
 file="$HOME/walle.env"
 key=''
-calls=8
-workers=2
+calls=
+workers=
 if [[ -e $file ]]; then
   [[ -f $file && ! -L $file ]] || { echo '配置路径异常。' >&2; exit 1; }
   while IFS='=' read -r name value || [[ -n $name ]]; do
@@ -37,31 +37,26 @@ while :; do
     break
   fi
 done
-echo '所有岗位共享每日请求数，按 UTC+8 计日。一次任务可用多次请求，实际支出请在服务商侧限制。'
-number() {
-  local answer
-  while :; do
-    IFS= read -r -p "$1 [$2] > " answer || return 2
-    [[ $answer != /quit ]] || return 2
-    answer=${answer:-$2}
-    if [[ $answer =~ ^(0|[1-9][0-9]{0,15})$ ]] && (( answer >= $3 && answer <= 9007199254740991 )); then
-      printf '%s' "$answer"
-      return
-    fi
-    echo "请填不小于 $3 的整数。" >&2
-  done
-}
-calls=$(number '每日最多请求次数' "$calls" 1)
-workers=$(number '动态岗位并发上限（0 暂停动态岗位调度）' "$workers" 0)
+drop_limits=no
+if [[ -n $calls || -n $workers ]]; then
+  echo "检测到旧配置中的硬限制。每日请求次数 ${calls:-未设}，动态岗位并发 ${workers:-未设}。"
+  echo '移除后如未另设预算，后台可持续产生费用。建议先用 walle limits 约定预算。'
+  read -r -p '移除这两项旧限制，改由对话管理 Token 预算和并发？默认保留 [y/N] > ' confirm || exit 2
+  [[ $confirm != /quit ]] || exit 2
+  if [[ $confirm == y || $confirm == Y || $confirm == 确认 ]]; then drop_limits=yes; fi
+fi
 tmp=$(mktemp "$HOME/.walle-env.XXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 if [[ -f $file ]]; then
   # Keep extra limits and operator-defined variables intact.
-  awk '!/^[[:space:]]*(export[[:space:]]+)?(WALLE_CHAT_KEY|WALLE_CHAT_DAILY_LIMIT|WALLE_MAX_WORKERS)[[:space:]]*=/' "$file" > "$tmp"
+  awk -v drop="$drop_limits" '
+    /^[[:space:]]*(export[[:space:]]+)?WALLE_CHAT_KEY[[:space:]]*=/ {next}
+    drop=="yes" && /^[[:space:]]*(export[[:space:]]+)?(WALLE_CHAT_DAILY_LIMIT|WALLE_MAX_WORKERS)[[:space:]]*=/ {next}
+    {print}' "$file" > "$tmp"
 else
   printf '%s\n' 'WALLE_CHAT_URL=https://api.deepseek.com/chat/completions' 'WALLE_CHAT_MODEL=deepseek-flash' 'WALLE_SELF_EDIT=0' > "$tmp"
 fi
-printf 'WALLE_CHAT_DAILY_LIMIT=%s\nWALLE_MAX_WORKERS=%s\nWALLE_CHAT_KEY=%s\n' "$calls" "$workers" "$key" >> "$tmp"
+printf 'WALLE_CHAT_KEY=%s\n' "$key" >> "$tmp"
 unset key candidate answer
 node --env-file="$tmp" walle.ts setup --check >/dev/null
 if [[ -f $file ]] && cmp -s "$file" "$tmp"; then
@@ -69,7 +64,7 @@ if [[ -f $file ]] && cmp -s "$file" "$tmp"; then
   exit 3
 fi
 if [[ -f $file ]]; then
-  read -r -p "保存每日 $calls 次、并发 $workers 和密钥设置？运行中的服务将重启 [y/N] > " confirm || exit 2
+  read -r -p '确认保存以上配置？已运行的服务将重启 [y/N] > ' confirm || exit 2
   [[ $confirm == y || $confirm == Y || $confirm == 确认 ]] || exit 2
 fi
 mv -f "$tmp" "$file"

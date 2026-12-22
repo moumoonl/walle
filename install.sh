@@ -47,18 +47,19 @@ install_walle() {
     admin=(sudo)
   fi
   local mode=${1:-install} archive=${2:-}
-  [[ $mode == install || $mode == channel ]] || { echo '仅支持 install 或 channel。'; return 1; }
+  [[ $mode == install || $mode == upgrade || $mode == channel ]] || { echo '仅支持 install、upgrade 或 channel。'; return 1; }
   if [[ -x /usr/local/bin/walle && -f /var/lib/walle-install/ready ]]; then
-    if [[ $mode == install ]]; then
-      "${admin[@]}" /usr/local/bin/walle finish
+    if [[ $mode == install && -f /var/lib/walle-install/chat-onboarding ]]; then
+      echo '环境已就绪。用 walle config 配置模型，walle chat 开始对话。'
       return
     fi
-    if [[ -f /var/lib/walle-install/channel ]]; then
+    if [[ $mode == channel && -f /var/lib/walle-install/channel ]]; then
       "${admin[@]}" /usr/local/bin/walle channel setup
       return
     fi
+    if [[ $mode == install ]]; then mode=upgrade; fi
     echo '将升级已托管的 Walle，保留已有目标、看板、记忆和资源。'
-  elif [[ $mode == channel ]]; then
+  elif [[ $mode != install ]]; then
     echo '未检测到已完成的一键部署。请参考 README 手动接入。' >&2
     return 1
   fi
@@ -70,6 +71,10 @@ install_walle() {
     tar -xzf "$archive" --strip-components=1 -C "$checkout/repo"
   else
     fetch_walle "$checkout"
+  fi
+  if [[ $mode == upgrade && ! -s $checkout/repo/deploy/upgrade.mjs ]]; then
+    echo '下载到旧版源码。请稍后重试或上传新版单文件安装包。' >&2
+    return 1
   fi
   "${admin[@]}" /bin/bash "$checkout/repo/deploy/install-vps.sh" "$mode"
 }

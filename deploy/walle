@@ -20,7 +20,7 @@ configure() {
   as_team /bin/bash "$base/walle/deploy/configure.sh" || code=$?
   case $code in
     0) ;;
-    2) echo '配置未更改。首次安装可用 walle finish 继续。'; exit 0 ;;
+    2) echo '配置未更改。可用 walle config 重试。'; exit 0 ;;
     3) exit 0 ;;
     *) echo '配置未能完成，请用 walle config 重试。' >&2; exit "$code" ;;
   esac
@@ -28,7 +28,7 @@ configure() {
 status() {
   printf '服务状态 '
   systemctl is-active walle.service || true
-  if [[ -f $envfile ]]; then cli setup --check; else echo '配置未完成，运行 walle finish。'; fi
+  if [[ -f $envfile ]]; then cli setup --check; else echo '请先运行 walle config 配置模型。'; fi
 }
 channel_cli() {
   as_team "$base/.local/bin/node" --env-file="$base/feishu.env" "$base/team/communication/main.ts" "$@"
@@ -62,64 +62,72 @@ channel() {
   esac
 }
 help_text() {
-  echo 'walle channel setup 配置飞书 · channel status 绑定状态 · channel logs 通信日志'
-  echo 'walle chat 对话 · setup 完整引导 · config 更换 Key 和额度 · status 查看配置'
-  echo 'walle reports 报告 · resources 可用资源 · usage 消耗 · board 看板 · agents 岗位'
-  echo 'walle logs 服务日志 · stop 停服务并保留计划 · start 启动 · finish 继续安装'
+  echo '首次使用    walle config 配置 DeepSeek → walle chat 约定目标并启动'
+  echo '日常对话    walle chat 对话 · direction 方向 · setup 更新约定 · limits 调整 Token 预算和并发'
+  echo '了解进度    walle status 服务与今日用量 · board 看板 · agents 岗位 · reports 报告 · learning 经验'
+  echo '核对消耗    walle usage 用量明细 · resources 资源和额度 · ledger 账本'
+  echo '管理服务    walle logs 日志 · stop 停止本次运行 · start 启动 · pause 暂停工作 · resume 恢复'
+  echo '飞书私聊    walle channel setup 配置 · channel status 查看 · channel logs 日志'
+}
+require_config() {
+  [[ -f $envfile ]] || { echo '请先运行 walle config 配置模型。' >&2; exit 1; }
 }
 verify_service() {
   sleep 2
-  if ! running; then echo '服务未能保持运行，请用 walle logs 查看原因。' >&2; exit 1; fi
-  echo 'Walle 服务正在运行。用 walle chat 和伙伴讨论第一步，实际模型调用结果见 walle agents。'
-  help_text
+  if ! running; then
+    echo '服务启动失败，以下是最近日志。可用 walle logs 查看更多。' >&2
+    journalctl -u walle.service -n 15 --no-pager >&2
+    exit 1
+  fi
+  echo 'Walle 正在后台运行。可用 walle status 查看用量，walle agents 查看岗位。'
 }
-case ${1:-help} in
-  finish)
-    lock_config
-    if running; then echo '已有运行中的组织，保持现状。'; status; help_text; exit 0; fi
-    if [[ ! -f $envfile ]]; then configure; fi
+open_chat() {
+  require_config
+  local direction confirm
+  lock_config
+  direction=$(cli direction)
+  if [[ $direction == null ]]; then
+    cli setup --first
     direction=$(cli direction)
-    if [[ $direction == null ]]; then
-      cli setup --quick
-      direction=$(cli direction)
-      if [[ $direction == null ]]; then echo '尚未启动。稍后运行 walle finish 继续。'; exit 0; fi
-    else
-      echo '保留已有方向和安排。'
-      status
-    fi
-    read -r -p '现在启动并设置开机自启？会向 DeepSeek 发送工作上下文并使用共享额度 [y/N] > ' confirm
-    if [[ $confirm != y && $confirm != Y && $confirm != 确认 ]]; then
-      echo '未启动。随时运行 walle finish 继续。'
-      exit 0
+    if [[ $direction == null ]]; then echo '尚未约定目标。随时运行 walle chat 继续。'; return; fi
+  fi
+  if ! running; then
+    cli setup --check
+    echo '后台会向模型发送工作上下文并可能持续产生费用。退出对话不会停止工作。'
+    if ! read -r -p '现在启动后台并开启开机自启？[y/N] > ' confirm ||
+       [[ $confirm != y && $confirm != Y && $confirm != 确认 ]]; then
+      echo '约定已保留，服务未启动。下次用 walle chat 继续，或用 walle limits 调整预算。'
+      return
     fi
     systemctl enable --now walle.service
     verify_service
-    if [[ ! -f $base/feishu.env ]] && read -r -p '现在接入飞书私聊、主动汇报和告警？也可以稍后运行 walle channel setup [y/N] > ' confirm &&
-       [[ $confirm == y || $confirm == Y || $confirm == 确认 ]]; then
-      channel setup
-    fi ;;
+  fi
+  exec 9>&-
+  cli chat
+}
+case ${1:-help} in
+  finish) status; help_text ;;
   channel)
     case ${2:-status} in status|logs) ;; *) lock_config ;; esac
     channel "${2:-status}" ;;
   config)
     lock_config
     configure
-    if running; then systemctl restart walle.service; verify_service
-    else echo '服务未运行。可用 walle finish 继续安装。'; fi ;;
+    if running; then systemctl restart walle.service; verify_service; fi
+    echo '运行 walle chat 与伙伴讨论目标。可选用 walle channel setup 接入飞书。' ;;
   status) status ;;
   logs) journalctl -u walle.service -n 50 --no-pager ;;
   stop) lock_config; systemctl stop walle.service ;;
   start)
     lock_config
-    [[ -f $envfile ]] || { echo '请先运行 walle finish。'; exit 1; }
+    require_config
     direction=$(cli direction)
-    [[ $direction != null ]] || { echo '请先运行 walle finish。'; exit 1; }
+    [[ $direction != null ]] || { echo '请先运行 walle chat 约定目标和预算。'; exit 1; }
     systemctl start walle.service
     verify_service ;;
-  chat)
-    running || { echo '服务尚未运行。请用 walle finish 完成部署，或用 walle start 启动。'; exit 1; }
-    cli chat ;;
-  setup|reports|direction|agents|resources|usage|board|ledger|learning|pause|resume|retry-work|feedback|wake)
+  chat) open_chat ;;
+  setup|limits|reports|direction|agents|resources|usage|board|ledger|learning|pause|resume|retry-work|feedback|wake)
+    require_config
     cli "$@" ;;
   help|-h|--help) help_text ;;
   *) help_text; exit 1 ;;

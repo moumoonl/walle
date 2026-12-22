@@ -13,7 +13,8 @@ unit=/etc/systemd/system/walle.service
 exec 9>/run/walle-install.lock
 flock -n 9 || { echo '已有安装或配置正在进行。' >&2; exit 1; }
 
-if [[ ${1:-} == channel && ! -f $state/ready ]]; then echo '未找到一键部署。'; exit 1; fi
+mode=${1:-install}
+if [[ $mode != install && ! -f $state/ready ]]; then echo '未找到一键部署。'; exit 1; fi
 if [[ ! -f $state/channel ]] && { [[ -e /etc/systemd/system/walle-channel.service ]] || systemctl cat walle-channel.service >/dev/null 2>&1; }; then
   echo '通信服务名已被占用，未覆盖。' >&2; exit 1
 fi
@@ -26,11 +27,12 @@ if [[ ! -f $state/managed ]]; then
   install -d -m 755 "$state"
   touch "$state/managed"
 fi
-if [[ -f $state/ready && ${1:-} != channel ]]; then
-  exec 9>&-
-  exec "$manager" finish
+if [[ $mode == install && -f $state/ready ]]; then
+  echo '已有一键部署。用 walle config 配置模型，walle chat 开始对话。'
+  exit 0
 fi
-if [[ ${1:-} != channel ]]; then
+trap 'echo "安装未完成，出错位置 deploy/install-vps.sh 第 $LINENO 行。请检查上面的错误，解决后重试。" >&2' ERR
+if [[ $mode == install ]]; then
   walle_stage 0 '安装系统依赖 · 使用 VPS 自带的 apt 源'
   apt_flags=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
   apt-get "${apt_flags[@]}" update
@@ -48,26 +50,30 @@ fi
 as_team() {
   runuser -u walle -- env -i HOME="$base" PATH="$base/.local/bin:/usr/bin:/bin" LANG=C.UTF-8 "$@" 9>&-
 }
-restart=0
-if [[ ${1:-} == channel ]]; then
-  if [[ ! -f $state/channel ]]; then
-    read -r -p '升级需要短暂停止工作服务并备份原版代码。请先确认没有在途任务，继续？[y/N] > ' confirm
+restart=()
+restore_services() {
+  if (( ${#restart[@]} )); then systemctl start "${restart[@]}"; fi
+}
+if [[ $mode != install ]]; then
+  for service in walle.service walle-channel.service; do
+    if systemctl is-active --quiet "$service"; then restart+=("$service"); fi
+  done
+  if (( ${#restart[@]} )); then
+    read -r -p '升级需要短暂重启正在运行的服务。确认没有在途任务并继续？[y/N] > ' confirm
     [[ $confirm == y || $confirm == Y || $confirm == 确认 ]] || exit 0
-    if systemctl is-active --quiet walle.service; then
-      restart=1
-      systemctl stop walle.service
-      trap 'systemctl start walle.service' EXIT
-    fi
-    # shellcheck disable=SC2016
-    tar --exclude='node_modules' -cf - deploy/channel-base.sha256 deploy/upgrade-channel.sh deploy/downloads.sh AGENTS.md roles/partner.md src walle.ts test/communication.test.ts communication |
-      as_team bash -c '
-        set -eu
-        stage=$(mktemp -d)
-        trap "rm -rf -- $stage" EXIT
-        cd "$stage"
-        tar -xf -
-        bash deploy/upgrade-channel.sh'
+    trap restore_services EXIT
+    systemctl stop "${restart[@]}"
   fi
+  # shellcheck disable=SC2016
+  tar --exclude=node_modules --exclude=.git -cf - deploy AGENTS.md roles src walle.ts test communication README.md RESOURCES.md ARCHITECTURE.md |
+    as_team bash -c '
+      set -eu
+      umask 077
+      stage=$(mktemp -d)
+      trap "rm -rf -- $stage" EXIT
+      cd "$stage"
+      tar -xf -
+      node deploy/upgrade.mjs'
 else
   if ! as_team test -e "$base/walle"; then
     # Expand HOME and stage in the unprivileged shell.
@@ -95,9 +101,17 @@ install -D -m 755 deploy/walle "$manager"
 install -m 644 deploy/walle.service "$unit"
 install -m 644 deploy/walle-channel.service /etc/systemd/system/walle-channel.service
 systemctl daemon-reload
-touch "$state/channel" "$state/ready"
-if (( restart )); then systemctl start walle.service; trap - EXIT; fi
+touch "$state/channel" "$state/ready" "$state/chat-onboarding"
+trap - EXIT
+restore_services
 exec 9>&-
-if [[ ${1:-} == channel ]]; then exec "$manager" channel setup; fi
-walle_stage 7 '程序安装完成 · 接下来配置模型和长期目标'
-exec "$manager" finish
+if [[ $mode == channel ]]; then exec "$manager" channel setup; fi
+if [[ $mode == install ]]; then
+  walle_stage 7 '环境安装完成 · 未启动后台，未调用模型'
+else
+  echo '环境升级完成，保留原配置和工作数据。'
+fi
+echo '下一步'
+echo '  walle config    配置 DeepSeek 密钥'
+echo '  walle chat      首次约定目标、预算和汇报方式，确认后启动'
+echo '  walle help      查看常用命令'

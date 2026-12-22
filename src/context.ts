@@ -57,7 +57,7 @@ export function agentStatus(b: Board, reg: Registry, now: number) {
       if (seat.suspended) return 'suspended'
       if (!notices.length) return 'idle'
       if (notices.every(n => n.workError)) return 'failed'
-      if (!canRequest(reg, b, role, 'work', now, reg.callLimit ?? 8)) return 'limited'
+      if (!canRequest(reg, b, role, 'work', now)) return 'limited'
       if (capacity.queued.includes(role) && !capacity.available) return 'waiting_slot'
       return 'queued'
     }

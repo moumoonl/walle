@@ -17,6 +17,6 @@ try {
     console.log('已通过模型列表检查。实际余额和工作能力需在启动后核对。')
   }
 } catch {
-  console.error('未能核实 DeepSeek 模型列表，请检查网络。可输入 /quit 暂停安装。')
+  console.error('未能核实 DeepSeek 模型列表，请检查网络。可输入 /quit 取消配置。')
   process.exitCode = 1
 }

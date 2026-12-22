@@ -152,7 +152,7 @@ export function reserveStep(b: Board, opts: WorkOptions, reg: Registry, now: num
     sourceRevision: opts.hostEdit && has(b,role,'evolve') ? { draft:b.draft?.version ?? 0, last:b.releases?.at(-1) } : undefined,
     seats: Object.fromEntries(Object.entries(b.seats).map(([id,{playbook,...seat}])=>[id,seat])), staffing: b.staffing, cards: b.cards, activity: recentActivity(b, role),
     resources: catalog(reg, b, now, role, limit),
-    teamStatus: teamStatus(b, role), budget: { ...b.budget, limit },
+    teamStatus: teamStatus(b, role), budget: { ...b.budget, limit: Number.isFinite(limit) ? limit : null },
     alarms: b.alarms.filter(a => activePlan(a) && (has(b,role,'schedule') || a.role === role)), inbox,
     memory: { consensus: recentHandoff(memory.consensus.text, '运行交接'), rules: active,
       learning: learningView(memory), self: visibleNotes(memory.self.text, 'self'),
@@ -167,7 +167,7 @@ export function reserveStep(b: Board, opts: WorkOptions, reg: Registry, now: num
   if (reg.model.nativeTools) {
     const view = projectBrief({ ...snapshot, resources: catalog(reg, b, now, role, limit),
       parallelSource: b.parallel === undefined ? 'default' : 'commander',
-      budget: { ...b.budget, limit, includesCurrentRequest: true } }, memory, read, b.delivered?.[seat.member], b)
+      budget: { ...b.budget, limit: Number.isFinite(limit) ? limit : null, includesCurrentRequest: true } }, memory, read, b.delivered?.[seat.member], b)
     request.payload = view.payload
     revisions = view.revisions
     marks = view.marks
@@ -185,8 +185,8 @@ export function reserveStep(b: Board, opts: WorkOptions, reg: Registry, now: num
 export async function workSweep(opts: WorkOptions) {
   const { root, page, now = Date.now } = opts
   if (opts.work && opts.resources) throw Error('请仅提供模型回调或资源注册表。')
-  const dailyLimit = Math.min(opts.dailyLimit ?? opts.resources?.callLimit ?? 8, opts.resources?.callLimit ?? Infinity)
-  if (!Number.isSafeInteger(dailyLimit) || dailyLimit < 1) throw Error('每日调用上限必须为正整数。')
+  const dailyLimit = Math.min(opts.dailyLimit ?? Infinity, opts.resources?.callLimit ?? Infinity)
+  if (opts.dailyLimit !== undefined && !Number.isSafeInteger(opts.dailyLimit) || dailyLimit < 1) throw Error('每日调用上限必须为正整数。')
   const reg = opts.resources ?? (opts.work && offlineRegistry(opts.work, root))
   if (!reg) throw Error('工作模式需要明确配置模型资源。')
   const native = reg.model.nativeTools ? await import('./native-work.ts') : undefined

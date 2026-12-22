@@ -3,7 +3,6 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 import { organizationView } from './src/contracts.ts'
 import { emptyBoard, roleOf, sessionRole } from './src/board.ts'
@@ -14,8 +13,8 @@ import { checkManualHistory, learningRevision, learningView, prepareLearning, re
 import { tuples } from './src/decision.ts'
 import { visibleNotes } from './src/notes.ts'
 import { transact } from './src/store.ts'
-import { containsCredential, firstVisit, interactive, setup } from './src/setup.ts'
-import { catalog } from './src/resources/gateway.ts'
+import { containsCredential, firstVisit, interactive, setup, terminalInput } from './src/setup.ts'
+import { canRequest, catalog } from './src/resources/gateway.ts'
 import { contextUsage } from './src/context-usage.ts'
 import { createRegistry } from './src/resources/registry.ts'
 import { closeUnknown, dispatch } from './src/resources/dispatch.ts'
@@ -59,6 +58,7 @@ const help = [
   'node walle.ts             首次在终端引导设置，之后进入伙伴接手说明',
   'node walle.ts brief 岗位ID   读取席位说明和短期工作',
   'node walle.ts new 新目录 [--no-setup]    创建独立组织，在终端主动询问长期方向',
+  'node walle.ts limits    调整每日 Token 预算及动态岗位并发上限',
   'node walle.ts setup [--quick | --check]    完整引导、快速设置或仅检查当前配置',
   'node walle.ts chat          和运行中的伙伴连续讨论，/quit 退出',
   'node walle.ts bind 页面地址  可选的历史 Notion 页面绑定',
@@ -131,6 +131,7 @@ function brief(board: Board, role: Role, personal: boolean, current?: string) {
 // 只等待本次反馈卡的答复，不从 reports 猜测归属。等待期间不占写锁，不自行启动模型。
 async function feedbackAndWait(message: string) {
   const page = boundPage()
+  const reg = createRegistry({ root: home, env: process.env })
   const { id } = transact(home, page, b => staffedChange(home, b, ['feedback', message], Date.now()) as Board['cards'][number])
   const deadline = Date.now() + 90_000
   while (Date.now() < deadline) {
@@ -144,6 +145,9 @@ async function feedbackAndWait(message: string) {
       if (!pending.length || pending.every(n => n.workError)) {
         return { id, status: pending.length ? 'failed' : 'unanswered' }
       }
+      if (!b.seats.partner.session && !canRequest(reg, b, 'partner', 'work', Date.now())) {
+        return { id, status: 'limited', message: '反馈已排队。请用 /resources 核对额度和限制，/limits 可本地调整预算。' }
+      }
     })
     if (result) return result
   }
@@ -151,20 +155,31 @@ async function feedbackAndWait(message: string) {
 }
 
 async function chat() {
-  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive(), crlfDelay: Infinity })
+  const input = terminalInput()
+  const { rl, lines } = input
+  const page = boundPage()
   let prompt = interactive()
   rl.once('close', () => { prompt = false })
   const commands = new Set(['/direction', '/resources', '/reports', '/agents', '/usage'])
-  const hints = '本地查询 ' + [...commands].join(' ') + '。/quit 退出。'
-  console.log('每条消息作为反馈交给伙伴，会进入共享看板并使用模型额度。请勿发送密钥。')
-  console.log('方向和资源上限通过 setup 和 config 单独修改。' + hints)
-  rl.setPrompt('你 > ')
-  if (prompt) rl.prompt()
+  const hints = '本地查询 ' + [...commands].join(' ') + '。/setup 调整方向，/limits 调整预算和并发，/quit 退出。'
   try {
-    for await (const line of rl) {
-      const text = line.trim()
+    if (firstVisit(home, page)) {
+      const result = await setup(home, page, '--first', input)
+      if (firstVisit(home, page)) return result
+      console.log(result)
+    }
+    console.log('每条普通消息作为反馈交给伙伴，会进入共享看板并使用模型额度。请勿发送密钥。')
+    console.log(hints)
+    for (;;) {
+      rl.setPrompt('你 > ')
+      if (prompt) rl.prompt()
+      const line = await lines.next()
+      if (line.done) break
+      const text = line.value.trim()
       if (text === '/quit' || text === '/exit') break
-      if (!text || text.startsWith('/')) {
+      if (text === '/limits' || text === '/setup') {
+        console.log(await setup(home, page, text === '/limits' ? '--limits' : undefined, input))
+      } else if (!text || text.startsWith('/')) {
         const output = commands.has(text) ? String(await run([text.slice(1)])) : hints
         console.log(stripVTControlCharacters(output))
       } else if (containsCredential(text)) {
@@ -172,9 +187,9 @@ async function chat() {
       } else {
         const answer = await feedbackAndWait(text)
         if ('reply' in answer && answer.reply) console.log('伙伴 > ' + stripVTControlCharacters(answer.reply))
+        else if (answer.status === 'limited') console.log(answer.message)
         else console.log('反馈 #' + answer.id + ' 当前状态 ' + answer.status + '。可用 /agents 和 /reports 核对。')
       }
-      if (prompt) rl.prompt()
     }
   } finally {
     rl.close()
@@ -208,8 +223,9 @@ async function run(args: string[]) {
       : await setup(dest, boundPage(dest))
     return result + '\n请先进入新目录 ' + dest + '，执行 npm ci --ignore-scripts。后续命令都在该目录运行。'
   }
+  if (action === 'limits' && args.length === 1) return setup(home, boundPage(), '--limits')
   if (action === 'setup') {
-    if (extra.length || (arg !== undefined && !['--check','--quick'].includes(arg))) throw Error(help)
+    if (extra.length || (arg !== undefined && !['--check','--quick','--first'].includes(arg))) throw Error(help)
     return setup(home, boundPage(), arg)
   }
   if (action === 'chat' && args.length === 1) return chat()
@@ -241,7 +257,11 @@ async function run(args: string[]) {
   }
   if (action !== 'start' && action !== 'brief') {
     if (action === 'usage' && args.length === 1) {
-      return transact(home, boundPage(), b => publicJSON(contextUsage(b)))
+      const reg = createRegistry({ root: home, env: process.env })
+      return transact(home, boundPage(), b => {
+        const { day, model } = catalog(reg, b, Date.now())
+        return publicJSON({ today: { day, ...model.meter, tokenTarget: model.tokenTarget ?? null }, ...contextUsage(b) })
+      })
     }
     if (action === 'agents' && args.length === 1) {
       const reg = createRegistry({ root: home, env: process.env })
