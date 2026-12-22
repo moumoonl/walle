@@ -3,6 +3,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { createInterface } from 'node:readline'
+import { stripVTControlCharacters } from 'node:util'
 import { organizationView } from './src/contracts.ts'
 import { emptyBoard, roleOf, sessionRole } from './src/board.ts'
 import type { Board, Role } from './src/board.ts'
@@ -12,7 +14,7 @@ import { checkManualHistory, learningRevision, learningView, prepareLearning, re
 import { tuples } from './src/decision.ts'
 import { visibleNotes } from './src/notes.ts'
 import { transact } from './src/store.ts'
-import { firstVisit, interactive, setup } from './src/setup.ts'
+import { containsCredential, firstVisit, interactive, setup } from './src/setup.ts'
 import { catalog } from './src/resources/gateway.ts'
 import { contextUsage } from './src/context-usage.ts'
 import { createRegistry } from './src/resources/registry.ts'
@@ -55,7 +57,8 @@ const help = [
   'node walle.ts             首次在终端引导设置，之后进入伙伴接手说明',
   'node walle.ts brief 岗位ID   读取席位说明和短期工作',
   'node walle.ts new 新目录 [--no-setup]    创建独立组织，在终端主动询问长期方向',
-  'node walle.ts setup [--check]    设置长期方向和每日报备，--check 仅检查当前配置',
+  'node walle.ts setup [--quick | --check]    完整引导、快速设置或仅检查当前配置',
+  'node walle.ts chat          和运行中的伙伴连续讨论，/quit 退出',
   'node walle.ts bind 页面地址  可选的历史 Notion 页面绑定',
   'node walle.ts check local   检查组织文件和制度变更，不读取个人笔记',
   'node walle.ts check         从标准输入核对笔记正文及制度变更',
@@ -140,9 +143,41 @@ async function feedbackAndWait(message: string) {
         return { id, status: pending.length ? 'failed' : 'unanswered' }
       }
     })
-    if (result) return publicJSON(result)
+    if (result) return result
   }
-  return publicJSON({ id, status: 'pending', message: '已记录。可用 agents 查看状态，稍后用 reports 查看回复。' })
+  return { id, status: 'pending', message: '已记录。可用 agents 查看状态，稍后用 reports 查看回复。' }
+}
+
+async function chat() {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive(), crlfDelay: Infinity })
+  let prompt = interactive()
+  rl.once('close', () => { prompt = false })
+  const commands = new Set(['/direction', '/resources', '/reports', '/agents', '/usage'])
+  const hints = '本地查询 ' + [...commands].join(' ') + '。/quit 退出。'
+  console.log('每条消息作为反馈交给伙伴，会进入共享看板并使用模型额度。请勿发送密钥。')
+  console.log('方向和资源上限通过 setup 和 config 单独修改。' + hints)
+  rl.setPrompt('你 > ')
+  if (prompt) rl.prompt()
+  try {
+    for await (const line of rl) {
+      const text = line.trim()
+      if (text === '/quit' || text === '/exit') break
+      if (!text || text.startsWith('/')) {
+        const output = commands.has(text) ? String(await run([text.slice(1)])) : hints
+        console.log(stripVTControlCharacters(output))
+      } else if (containsCredential(text)) {
+        console.log('疑似包含密钥，本条未发送。')
+      } else {
+        const answer = await feedbackAndWait(text)
+        if ('reply' in answer && answer.reply) console.log('伙伴 > ' + stripVTControlCharacters(answer.reply))
+        else console.log('反馈 #' + answer.id + ' 当前状态 ' + answer.status + '。可用 /agents 和 /reports 核对。')
+      }
+      if (prompt) rl.prompt()
+    }
+  } finally {
+    rl.close()
+  }
+  return '已退出对话，后台工作不受影响。'
 }
 
 async function run(args: string[]) {
@@ -172,9 +207,10 @@ async function run(args: string[]) {
     return result + '\n请先进入新目录 ' + dest + '，执行 npm ci --ignore-scripts。后续命令都在该目录运行。'
   }
   if (action === 'setup') {
-    if (extra.length || (arg !== undefined && arg !== '--check')) throw Error(help)
-    return setup(home, boundPage(), arg === '--check')
+    if (extra.length || (arg !== undefined && !['--check','--quick'].includes(arg))) throw Error(help)
+    return setup(home, boundPage(), arg)
   }
+  if (action === 'chat' && args.length === 1) return chat()
   if (action === 'start' && interactive() && firstVisit(home, boundPage())) return setup(home, boundPage())
   const current = existsSync(binding) ? pageUrl(read('.notion-page')) : undefined
   if (action === 'bind' && arg) {
@@ -209,7 +245,7 @@ async function run(args: string[]) {
       const reg = createRegistry({ root: home, env: process.env })
       return transact(home, boundPage(), b => publicJSON(agentStatus(b, reg, Date.now())))
     }
-    if (action === 'feedback' && args.length === 3 && extra[0] === '--wait') return feedbackAndWait(arg)
+    if (action === 'feedback' && args.length === 3 && extra[0] === '--wait') return publicJSON(await feedbackAndWait(arg))
     if (action === 'as' && extra[0] === 'use') {
       const page = boundPage()
       const reg = createRegistry({ root: home, env: process.env })

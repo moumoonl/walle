@@ -1,0 +1,87 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if (( EUID != 0 )); then exec sudo /usr/local/bin/walle "$@"; fi
+base=/home/walle
+envfile=$base/walle.env
+as_team() {
+  runuser -u walle -- env -i HOME="$base" PATH="$base/.local/bin:/usr/bin:/bin" LANG=C.UTF-8 TERM="${TERM:-dumb}" "$@" 9>&-
+}
+cli() {
+  as_team "$base/.local/bin/node" --env-file="$envfile" "$base/team/walle.ts" "$@"
+}
+running() { systemctl is-active --quiet walle.service; }
+lock_config() {
+  exec 9>/run/walle-install.lock
+  flock -n 9 || { echo '另一窗口正在安装或配置。' >&2; exit 1; }
+}
+configure() {
+  local code=0
+  as_team /bin/bash "$base/walle/deploy/configure.sh" || code=$?
+  case $code in
+    0) ;;
+    2) echo '配置未更改。首次安装可用 walle finish 继续。'; exit 0 ;;
+    3) exit 0 ;;
+    *) echo '配置未能完成，请用 walle config 重试。' >&2; exit "$code" ;;
+  esac
+}
+status() {
+  printf '服务状态 '
+  systemctl is-active walle.service || true
+  if [[ -f $envfile ]]; then cli setup --check; else echo '配置未完成，运行 walle finish。'; fi
+}
+help_text() {
+  echo 'walle chat 对话 · setup 完整引导 · config 更换 Key 和额度 · status 查看配置'
+  echo 'walle reports 报告 · resources 可用资源 · usage 消耗 · board 看板 · agents 岗位'
+  echo 'walle logs 服务日志 · stop 停服务并保留计划 · start 启动 · finish 继续安装'
+}
+verify_service() {
+  sleep 2
+  if ! running; then echo '服务未能保持运行，请用 walle logs 查看原因。' >&2; exit 1; fi
+  echo 'Walle 服务正在运行。用 walle chat 和伙伴讨论第一步，实际模型调用结果见 walle agents。'
+  help_text
+}
+case ${1:-help} in
+  finish)
+    lock_config
+    if running; then echo '已有运行中的组织，保持现状。'; status; help_text; exit 0; fi
+    if [[ ! -f $envfile ]]; then configure; fi
+    direction=$(cli direction)
+    if [[ $direction == null ]]; then
+      cli setup --quick
+      direction=$(cli direction)
+      if [[ $direction == null ]]; then echo '尚未启动。稍后运行 walle finish 继续。'; exit 0; fi
+    else
+      echo '保留已有方向和安排。'
+      status
+    fi
+    read -r -p '现在启动并设置开机自启？会向 DeepSeek 发送工作上下文并使用共享额度 [y/N] > ' confirm
+    if [[ $confirm != y && $confirm != Y && $confirm != 确认 ]]; then
+      echo '未启动。随时运行 walle finish 继续。'
+      exit 0
+    fi
+    systemctl enable --now walle.service
+    verify_service ;;
+  config)
+    lock_config
+    configure
+    if running; then systemctl restart walle.service; verify_service
+    else echo '服务未运行。可用 walle finish 继续安装。'; fi ;;
+  status) status ;;
+  logs) journalctl -u walle.service -n 50 --no-pager ;;
+  stop) lock_config; systemctl stop walle.service ;;
+  start)
+    lock_config
+    [[ -f $envfile ]] || { echo '请先运行 walle finish。'; exit 1; }
+    direction=$(cli direction)
+    [[ $direction != null ]] || { echo '请先运行 walle finish。'; exit 1; }
+    systemctl start walle.service
+    verify_service ;;
+  chat)
+    running || { echo '服务尚未运行。请用 walle finish 完成部署，或用 walle start 启动。'; exit 1; }
+    cli chat ;;
+  setup|reports|direction|agents|resources|usage|board|ledger|learning|pause|resume|retry-work|feedback|wake)
+    cli "$@" ;;
+  help|-h|--help) help_text ;;
+  *) help_text; exit 1 ;;
+esac

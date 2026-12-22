@@ -103,19 +103,30 @@ export function firstVisit(root: string, page: string) {
   return !board.direction && !board.paused
 }
 
-export async function setup(root: string, page: string, check = false) {
+export function containsCredential(value: string) {
+  const key = process.env.WALLE_CHAT_KEY?.trim()
+  return Boolean(key && value.includes(key)) || /\bsk-[\w-]{16,}|WALLE_CHAT_KEY\s*=/i.test(value)
+}
+
+export async function setup(root: string, page: string, mode?: string) {
   if (!existsSync(join(root, 'memory/organization/consensus.md'))) {
     throw Error('未找到组织记忆。请先执行 node walle.ts new ../my-team，再进入新目录。')
   }
   const b = snapshot(root, page)
   const reg = createRegistry({ root, env: process.env })
-  const status = readiness(root, b, reg)
-  if (check) return status
+  if (mode === '--check') return readiness(root, b, reg)
+  const quick = mode === '--quick'
   if (b.stopped) throw Error('组织已停止。请先确认是否要 resume，再运行 setup。')
   const original = settings(b)
   const draft: Partial<Direction> = {}
-  const cancelled = '未更改方向和定时计划。可随时运行 node walle.ts setup。'
-  console.log(status + '\n\n先和伙伴约定方向。回车沿用括号中的值，输入 /quit 取消。')
+  const cancelled = '未更改方向和定时计划。'
+  if (quick) {
+    const { model, parallelism } = catalog(reg, b, Date.now(), 'partner')
+    console.log('快速引导 · 今日剩余 ' + model.remaining + '/' + model.dailyLimit + ' 次共享请求，动态岗位并发上限 ' + parallelism.max)
+  } else {
+    console.log(readiness(root, b, reg))
+  }
+  console.log('\n先和伙伴约定方向。回车沿用括号中的值，输入 /quit 取消。')
   console.log('以下内容会由组织共享，启动工作后可能发送给模型。请勿输入密钥、口令或私密材料。')
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive(), crlfDelay: Infinity })
   rl.on('SIGINT', () => rl.close())
@@ -127,10 +138,9 @@ export async function setup(root: string, page: string, check = false) {
       const line = await lines.next()
       if (line.done || line.value.trim() === '/quit') return
       const value = line.value.trim() || fallback
-      const key = process.env.WALLE_CHAT_KEY?.trim()
       if (!value) console.log('请填写这一项。')
       else if (value.length > 2048) console.log('请精简至 2048 字符以内。')
-      else if ((key && value.includes(key)) || /\bsk-[\w-]{16,}|WALLE_CHAT_KEY\s*=/i.test(value)) console.log('请移除密钥后再填写。')
+      else if (containsCredential(value)) console.log('请移除密钥后再填写。')
       else if (topic && line.value.trim() && /^[?？](?:\s|$)/.test(value)) {
         console.log(await consult(root, page, reg, draft, topic, value.slice(1).trim()))
       } else return value
@@ -138,9 +148,13 @@ export async function setup(root: string, page: string, check = false) {
   }
   try {
     for (const [field, label, prompt, fallback] of fields) {
+      if (quick && fallback && field !== 'resources') {
+        draft[field] = original.direction?.[field] ?? fallback
+        continue
+      }
       const discuss = field === 'resources' || field === 'feedback'
       if (field === 'resources') {
-        console.log('资源和反馈两题可输入 ? 或 ? 加问题。每次向模型发送目标、价值判断、工具 ID 和本题问题，消耗一次共享请求。')
+        console.log((quick ? '资源一题' : '资源和反馈两题') + '可输入 ? 或 ? 加问题。每次向模型发送目标、价值判断、工具 ID 和本题问题，消耗一次共享请求。')
       }
       const value = await ask(label + ' · ' + prompt, original.direction?.[field] ?? fallback, discuss ? label : undefined)
       if (value === undefined) return cancelled
@@ -162,6 +176,7 @@ export async function setup(root: string, page: string, check = false) {
     const answer = await ask('保存并通知伙伴？若工作进程已运行，可能立即消耗额度。输入 y 或 确认', 'n')
     if (!answer || !/^(y|yes|确认)$/i.test(answer)) return cancelled
     const saved = transact(root, page, board => save(board, original, draft as Direction, clock, Date.now()))
+    if (quick) return saved ? '已保存，伙伴将在工作进程启动后接手。' : '约定没有变化，未重复提醒。'
     const next = process.execArgv.some(arg => arg.startsWith('--env-file'))
       ? '请继续用相同的 --env-file 配置运行 walle.ts setup --check 和 guard.mjs --work --once，命令见 README 的 VPS 首次部署。'
       : '运行 node walle.ts setup --check 查看准备情况。配置完成后可用 node guard.mjs --work --once 试跑一批。'

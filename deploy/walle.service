@@ -1,0 +1,25 @@
+[Unit]
+Description=Walle agent organization
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=walle
+Group=walle
+WorkingDirectory=/home/walle/team
+Environment=PATH=/home/walle/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/walle/.local/bin/node --env-file=/home/walle/walle.env /home/walle/team/guard.mjs --work
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=90s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/walle/team
+
+[Install]
+WantedBy=multi-user.target

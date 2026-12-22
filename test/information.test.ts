@@ -160,3 +160,20 @@ test('共享查询按目标岗位生效，查询私有笔记或过往调用只�
   const aggregate = lookupContext(b,docs,{kind:'read',refs:['usage']})
   assert.equal(aggregate.items[0].ref,'usage')
 })
+
+test('追问只给伙伴补入最近两次成对的问答，普通岗位不会收到过往答复', t => {
+  const {b,source,docs} = team(t)
+  for (let id=1; id<=5; id++) {
+    const c = card(id, id===5 ? 'ready' : 'done')
+    c.role = 'partner'
+    c.notes[0].by = 'human'
+    c.notes[0].text = '问题'+id
+    if (id<5) c.notes.push({by:'M01',at:c.notes[0].at,action:'reply',text:'对应答复'+id})
+    b.cards.push(c)
+  }
+  const view = projectBrief({...source, role:'partner'},docs)
+  assert.match(view.payload, /对应答复3/)
+  assert.match(view.payload, /对应答复4/)
+  assert.doesNotMatch(view.payload, /对应答复[12]/)
+  assert.doesNotMatch(projectBrief(source,docs).payload, /对应答复/)
+})

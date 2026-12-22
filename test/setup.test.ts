@@ -1,5 +1,7 @@
 import { strict as assert } from 'node:assert'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -136,4 +138,63 @@ test('伙伴从引导接手并向指挥官提议，跨日恢复后通过 Pi 工�
   assert.equal((await sweep(later)).requests, 0)
   assert.deepEqual(JSON.parse(run(['reports'])).map((r: { report: string }) => r.report), ['暂未收到新反馈'])
   assert.equal(read().alarms.length, 1)
+})
+
+test('快速引导聚焦目标、资源、硬边界和报备，完整引导可深化，之后快捷调整保留细节', t => {
+  const { run, read } = team(t)
+  const draft = ['帮助新人', '试用记录', '不对外发布', '17:30']
+  assert.match(run(['setup', '--quick'], [...draft, 'n']), /未更改/)
+  assert.equal(read().direction, undefined)
+  const out = run(['setup', '--quick'], [...draft, 'y'])
+  assert.doesNotMatch(out, /有现在的基准/)
+  assert.equal(read().direction?.goal, draft[0])
+  assert.equal(read().direction?.resources, draft[1])
+  assert.equal(read().direction?.boundaries, draft[2])
+  assert.equal(read().alarms.length, 1)
+  run(['setup'], ['', '看实测时间', '', '下周复核', '', '', '', '报告证据', '', 'y'])
+  run(['setup', '--quick'], ['', '增加文档', '', '', 'y'])
+  const b = read()
+  assert.equal(b.direction?.value, '看实测时间')
+  assert.equal(b.direction?.resources, '增加文档')
+  assert.equal(b.direction?.feedback, '下周复核')
+  assert.equal(b.direction?.reportFocus, '报告证据')
+  assert.equal(b.alarms.length, 1)
+  assert.equal(b.budget, undefined)
+})
+
+test('伙伴对话可查询当前约定并拦截误粘贴的 Key，不创建多余的反馈卡', t => {
+  const { run, read } = team(t)
+  run(['setup', '--quick'], ['新的长期目标', '', '不发布', '', 'y'])
+  const output = run(['chat'], ['/direction', modelEnv.WALLE_CHAT_KEY, '/help', '/quit'], modelEnv)
+  assert.match(output, /新的长期目标/)
+  assert.match(output, /本条未发送/)
+  assert.doesNotMatch(output, /fake-secret/)
+  assert.equal(read().cards.length, 0)
+  assert.equal(read().budget, undefined)
+})
+
+test('伙伴对话逐条关联回复，关闭输入后仍能收齐已经排队的答复', async t => {
+  const { root, run, read } = team(t)
+  const sid = JSON.parse(run(['join','partner','local','offline'])).session.id
+  const child = spawn(process.execPath, [join(root, 'walle.ts'), 'chat'], { env: {}, timeout: 12_000 })
+  const closed = once(child, 'close')
+  let output = ''
+  child.stdout.on('data', data => { output += data })
+  child.stderr.on('data', data => { output += data })
+  child.stdin.end('先谈目标\n再谈资源\n/quit\n')
+  try {
+    for (const topic of ['目标','资源']) {
+      const deadline = Date.now()+5000
+      const next = () => read().cards.find(c => c.stage==='ready' && c.role==='partner')
+      while (!next() && Date.now()<deadline && child.exitCode===null) await sleep(30)
+      const card = next()
+      assert.ok(card && card.notes[0].text.includes(topic), output)
+      run(['as',sid,'reply',String(card.id),String(card.rev),'回复'+topic])
+    }
+    assert.equal((await closed)[0], 0, output)
+    assert.match(output, /伙伴 > 回复目标[\s\S]*伙伴 > 回复资源/)
+  } finally {
+    if (child.exitCode===null) child.kill()
+    await closed
+  }
 })

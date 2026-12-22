@@ -142,11 +142,11 @@ function memoryBrief(memory: MemoryView) {
   }
 }
 
-function compactCard(c: Card) {
+function compactCard(c: Card, includeReply = false) {
   const human = c.notes[0]?.by === 'human'
   const submission = c.notes.findLast(r => r.action === 'submit')
   const notes = c.notes.filter((n, i) => i === 0 && (human || c.kind === 'suggestion') ||
-    i === c.notes.length-1 && n.action !== 'reply' || n === submission)
+    i === c.notes.length-1 && (n.action !== 'reply' || includeReply) || n === submission)
   const briefResult = closed(c) && c.kind === 'task' && !human
   const receipts = c.receipts?.slice(-3).map((r, i, a) => ({
     id: r.id, resource: r.resource, status: r.status, code: r.code,
@@ -178,6 +178,9 @@ export function projectBrief<T extends Source>(source: T, docs: Docs, read = new
   const refs = []
   const alerts = []
   const focus = new Set([goals.at(-1), goals.findLast(c => c.stage === 'done'), humans[0], humans.at(-1)])
+  // 伙伴接到追问时带上最近两轮问答，方便理解“上一条建议”等指代。
+  const discussion = role === 'partner' && humans.at(-1)?.stage === 'ready' ? humans.slice(-3, -1) : []
+  for (const card of discussion) focus.add(card)
   const marks: NonNullable<Board['delivered']>[string] = {
     cards: {}, documents: Object.fromEntries(documents.filter(k => k !== 'self').map(k => [k,docs[k].revision])),
   }
@@ -199,7 +202,7 @@ export function projectBrief<T extends Source>(source: T, docs: Docs, read = new
   const primary = new Set([...focus, ...cards.filter(c => linked.has(c.id)), ...current, ...related, ...evidence])
   for (const c of primary) {
     if (!c) continue
-    const detail = compactCard(c)
+    const detail = compactCard(c, discussion.includes(c))
     const size = JSON.stringify(detail).length
     if ((chars + size > 36_000 || details.length >= 20) && !focus.has(c)) continue
     details.push(detail)
