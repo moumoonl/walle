@@ -18,6 +18,7 @@ export function instructions(root: string, role: Role) {
 
 export type Decision = {
   summary: string, actions: string[][], memory: Entries, next: string[][]
+  balance?: true
   lookup?: import('./information.ts').Lookup
   links?: { goal?: number, dependsOn?: number[] }
   improvement?: string

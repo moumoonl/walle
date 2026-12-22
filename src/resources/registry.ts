@@ -1,4 +1,5 @@
 import type { ResourcePolicy } from './policy.ts'
+import { deepSeekBalance, type BalanceSource } from '../../adapters/llm/deepseek-balance.ts'
 import { createChatAdapter } from '../../adapters/llm/chat-compatible.ts'
 import { simulator } from '../../adapters/simulator.ts'
 import { meterConfig } from './meter.ts'
@@ -22,7 +23,7 @@ function validate(d: ResourceDescriptor) {
 
 // 仅宿主可以注册适配器。环境变量只供适配器初始化，不会出现在资源描述中。
 export function createRegistry(options: {
-  root?: string, env?: NodeJS.ProcessEnv, model?: ModelAdapter, tools?: ToolRegistration[], policies?: ResourcePolicy[]
+  root?: string, env?: NodeJS.ProcessEnv, model?: ModelAdapter, balance?: BalanceSource, tools?: ToolRegistration[], policies?: ResourcePolicy[]
 } = {}) {
   const env = options.env ?? {}
   const model = options.model ?? createChatAdapter(env)
@@ -46,7 +47,8 @@ export function createRegistry(options: {
     if (!Number.isSafeInteger(entry.dailyLimit) || entry.dailyLimit < 0) throw Error('资源日限额无效。')
     tools.set(d.id, entry)
   }
-  return { model, tools, maxWorkers: workers === undefined ? undefined : Number(workers), callLimit: calls === undefined ? undefined : Number(calls),
+  const balance = options.balance ?? (options.model ? undefined : deepSeekBalance(env))
+  return { model, tools, balance, maxWorkers: workers === undefined ? undefined : Number(workers), callLimit: calls === undefined ? undefined : Number(calls),
     policies: options.policies ?? [], meter: meterConfig(env) }
 }
 

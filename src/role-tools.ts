@@ -15,7 +15,7 @@ export type RoleTool = {
 
 // Pi 看到的始终是一个具名工具和一组具名参数。仅在宿主内部转换成一次看板操作、
 // 一次唤醒安排或一条记忆，复用相同的权限、版本、预算与交接校验。
-type Change = { source: NonNullable<Decision['source']> } | { program: NonNullable<Decision['program']> } | { action: string[], links?: Decision['links'], improvement?: string } | { plan: string[] } | { memory: Decision['memory'] } | { lookup: NonNullable<Decision['lookup']> }
+type Change = { balance: true } | { source: NonNullable<Decision['source']> } | { program: NonNullable<Decision['program']> } | { action: string[], links?: Decision['links'], improvement?: string } | { plan: string[] } | { memory: Decision['memory'] } | { lookup: NonNullable<Decision['lookup']> }
 function tool<P extends Properties>(name: string, description: string, fields: P,
   convert: (args: StaticObject<P>) => Change): RoleTool {
   const parameters = obj(fields)
@@ -29,6 +29,7 @@ function tool<P extends Properties>(name: string, description: string, fields: P
     // 活动摘要不复制工具参数，尤其是个人笔记。
     return {
       summary: description.split('。')[0],
+      ...('balance' in change ? { balance: change.balance } : {}),
       ...('source' in change ? { source: change.source } : {}),
       ...('program' in change ? { program: change.program } : {}),
       ...('lookup' in change ? { lookup: change.lookup } : {}),
@@ -168,7 +169,7 @@ const grants: Record<string, Power> = {
   schedule_event:'schedule',cancel_schedule:'schedule',
 }
 
-export function roleTools(role: string, rights: readonly Power[] = role === 'commander' ? powers : [], hostEdit = false): RoleTool[] {
+export function roleTools(role: string, rights: readonly Power[] = role === 'commander' ? powers : [], hostEdit = false, canCheckBalance = false): RoleTool[] {
   const manages = rights.includes('govern')
   const evolve = rights.includes('evolve')
   const program = tool('program', evolve
@@ -181,6 +182,8 @@ export function roleTools(role: string, rights: readonly Power[] = role === 'com
     t.name === 'accept_goal' || t.name === 'decline_goal' ? role === 'commander'
     : rights.includes(grants[t.name]) || (role === 'partner' && t.name === 'message_agent'))
   const base = [...(role === 'partner' ? partner : []), ...enabled, ...common, program]
+  if (canCheckBalance) base.push(tool('check_balance', '实时查询组织专用 DeepSeek 账户的人民币资金。返回余额、消耗、预计可用天数和采样时间，查询本身不消耗模型额度。',
+    {}, () => ({ balance: true })))
   if (rights.includes('schedule')) base.push(tool('wait_for_submission','只等待指定岗位下一次交付，忽略其他普通交付提醒。交付方向须符合契约。',
     {role:targetRole, reason}, a=>plan(role,'report',a.role,a.reason)))
   if (evolve && hostEdit) base.push(tool('source', '高风险宿主代码改版，拥有 Node 进程权限。list 列源码，read 读 path。patch 填草稿 version、path、唯一 before 和替换后 after，新文件省略 before，删除一段省略 after。drop 丢草稿。publish 填 version 和 reason，工作批次结束后切换独立副本。评估副作用、验证和退路。',

@@ -14,6 +14,7 @@ import { tuples } from './src/decision.ts'
 import { visibleNotes } from './src/notes.ts'
 import { transact } from './src/store.ts'
 import { containsCredential, firstVisit, interactive, setup, terminalInput } from './src/setup.ts'
+import { balanceText, balanceView, refreshBalance } from './src/resources/balance.ts'
 import { canRequest, catalog } from './src/resources/gateway.ts'
 import { contextUsage } from './src/context-usage.ts'
 import { createRegistry } from './src/resources/registry.ts'
@@ -39,6 +40,7 @@ const files = [
   'resources/README.md', 'test/program.test.ts', 'test/pi-seats.test.ts', 'test/pi-work.test.ts', 'test/agent-demo.test.ts', 'demo-agent.ts',
   'test/journal.test.ts', 'test/notes.test.ts', 'test/learning.test.ts', 'test/learning-demo.test.ts',
   'adapters/llm/chat-compatible.ts', 'adapters/simulator.ts', 'demo-resources.ts',
+  'adapters/llm/deepseek-balance.ts', 'src/resources/balance.ts', 'test/balance.test.ts',
   'src/resources/types.ts', 'src/resources/registry.ts', 'src/resources/budget.ts', 'src/resources/meter.ts',
   'src/resources/ledger.ts', 'src/resources/gateway.ts', 'src/resources/policy.ts',
   'test/resources.test.ts', 'test/model-gateway.test.ts', 'test/chat-usage.test.ts', 'test/meter.test.ts', 'test/resource-flow.test.ts',
@@ -66,6 +68,7 @@ const help = [
   'node walle.ts check         从标准输入核对笔记正文及制度变更',
   'node walle.ts direction [长期目标 价值判断 现实资源 不能越过的边界 风险告知]',
   'node walle.ts resources | ledger    查看资源与用量记录',
+  'node walle.ts balance               刷新 DeepSeek 账户余额，查看日均消耗和预计可用天数',
   'node walle.ts usage                 查看分岗位和逐请求 Token、上下文字符数',
   'node walle.ts agents                查看各岗运行状态、并发占用与排队情况',
   'node demo-resources.ts              离线模拟完整资源流程',
@@ -160,8 +163,8 @@ async function chat() {
   const page = boundPage()
   let prompt = interactive()
   rl.once('close', () => { prompt = false })
-  const commands = new Set(['/direction', '/resources', '/reports', '/agents', '/usage'])
-  const hints = '本地查询 ' + [...commands].join(' ') + '。/setup 调整方向，/limits 调整预算和并发，/quit 退出。'
+  const commands = new Set(['/direction', '/resources', '/reports', '/agents', '/usage', '/balance'])
+  const hints = '查询 ' + [...commands].join(' ') + '。/balance 联网刷新余额。/setup 调整方向，/limits 调整预算和并发，/quit 退出。'
   try {
     if (firstVisit(home, page)) {
       const result = await setup(home, page, '--first', input)
@@ -256,6 +259,16 @@ async function run(args: string[]) {
     return existsSync(join(home, '.walle/board.sqlite')) ? transact(home, boundPage(), view) : view()
   }
   if (action !== 'start' && action !== 'brief') {
+    if (action === 'balance' && args.length === 1) {
+      const { balance } = createRegistry({ root: home, env: process.env })
+      if (!balance) return balanceText(undefined)
+      const page = boundPage()
+      await refreshBalance(home, page, balance, { manual: true })
+      const view = transact(home, page, b => balanceView(b, balance, Date.now(), true))
+      return [balanceText(view),
+        '按 UTC+8 记录专用账户余额减少量，赠金到期可能计入。Token 用量见 usage。',
+        '有效观测至少 1 小时且有消耗后才能估算，样本不足一天时波动较大。'].join('\n')
+    }
     if (action === 'usage' && args.length === 1) {
       const reg = createRegistry({ root: home, env: process.env })
       return transact(home, boundPage(), b => {

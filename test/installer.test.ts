@@ -111,20 +111,30 @@ test('安装失败重跑复用已有目录，npm 源切换且完成后可跳过�
   assert.equal(readFileSync(path('team/board.sample'),'utf8'),'保留')
 })
 
-test('README 首次安装与通信升级都在下载完成后才执行入口，下载失败不运行残片', unix, t => {
+test('README 的安装、网络重试和显式升级命令传参正确，入口截断时不启动安装', unix, t => {
   const {run,fake,path}=sandbox(t)
   const commands=readFileSync(join(repo,'README.md'),'utf8').split('\n')
     .filter(line=>line.includes('raw.githubusercontent.com/moumoonl/walle/main/install.sh'))
-  assert.equal(commands.length,2)
+  assert.equal(commands.length,3)
+  // 保留入口末尾的 Bash 条件语句，只替换需要终端和管理员权限的调用。
+  const entry=readFileSync(join(repo,'install.sh'),'utf8').trimEnd()
+    .replace('install_walle "$@" </dev/tty','echo "run $*" >> "$HOME/executed"')
+  writeFileSync(path('entry'),entry+'\n')
   fake('curl',`
-    [[ "$*" == *--progress-bar* && "$*" == *--connect-timeout* && "$*" == *--max-time* ]] || exit 88
-    while [[ "$1" != -o ]]; do shift; done
-    echo 'echo "run $*" >> "$HOME/executed"' > "$2"
-    [[ -f "$HOME/ok" ]] || exit 28`)
+    if [[ "$*" == *' -o '* ]]; then
+      [[ "$*" == *--connect-timeout* && "$*" == *--max-time* ]] || exit 88
+      while [[ "$1" != -o ]]; do shift; done
+      cp "$HOME/entry" "$2"
+      [[ -f "$HOME/ok" ]] || exit 28
+    else
+      [[ "$*" == *--progress-bar* ]] || exit 88
+      if [[ ! -f "$HOME/ok" ]]; then sed '$d' "$HOME/entry"; exit 28; fi
+      cat "$HOME/entry"
+    fi`)
   for (const line of commands) run(line,true)
   assert.ok(!existsSync(path('executed')))
   for (const line of commands) run('touch ok\n'+line)
-  assert.equal(readFileSync(path('executed'),'utf8'),'run \nrun channel\n')
+  assert.equal(readFileSync(path('executed'),'utf8'),'run \nrun \nrun upgrade\n')
 })
 
 test('带有自定义来源的锁文件不使用公共镜像测速', unix, t => {

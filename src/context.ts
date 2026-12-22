@@ -81,7 +81,7 @@ export function currentRules(history: string) {
 // 会话编号只在登记或交接时返回，普通看板和接手说明不回显他人的编号。
 export function publicJSON(value: unknown, indent = 2) {
   return JSON.stringify(value, (key, v) => {
-    if (key === 'owner' || key === 'delivered') return undefined
+    if (key === 'owner' || key === 'delivered' || key === 'balanceHistory') return undefined
     if (key === 'session' && v) return { runtime: v.runtime, model: v.model, started: v.started }
     return v
   }, indent)

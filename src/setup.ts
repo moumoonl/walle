@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 import { change, emptyBoard, type Board } from './board.ts'
 import { roleGuide } from './context.ts'
+import { balanceText } from './resources/balance.ts'
 import { catalog, invokeModel, reserveModel } from './resources/gateway.ts'
 import { createRegistry, type Registry } from './resources/registry.ts'
 import { transact } from './store.ts'
@@ -76,10 +77,11 @@ function readiness(root: string, b: Board, reg: Registry) {
     '引导设置的报备计划 ' + describe(settings(b).clock),
     existsSync(join(root, 'node_modules/@earendil-works/pi-agent-core/package.json'))
       ? '已找到本地 Pi 依赖' : '未找到本地 Pi 依赖，自动工作前请执行 npm ci --ignore-scripts',
-    model.status === 'ready' ? '已配置模型地址与名称，未验证鉴权、余额或工具调用' : '模型未配置或地址无效，请检查 WALLE_CHAT_URL 和 WALLE_CHAT_MODEL',
+    model.status === 'ready' ? '已配置模型地址与名称，未验证鉴权或工具调用' : '模型未配置或地址无效，请检查 WALLE_CHAT_URL 和 WALLE_CHAT_MODEL',
     process.env.WALLE_CHAT_KEY?.trim() ? '已设置 WALLE_CHAT_KEY' : '未设置 WALLE_CHAT_KEY，如接口要求鉴权请通过环境变量提供',
     process.env.WALLE_SELF_EDIT === '1' ? 'guard 工作模式将允许改动宿主代码，请先确认环境隔离与备份' : '宿主源码自修改关闭',
     budgetSummary(summary),
+    ...(model.account ? [balanceText(model.account)] : []),
     '宿主每日 Token 硬上限 ' + (model.dailyTokens ?? '未设置') + '，每日费用上限 ' +
       (model.dailyMicros === undefined ? '未设置' : model.dailyMicros / 1_000_000 + '（按配置的货币计价）'),
     ...warnings,

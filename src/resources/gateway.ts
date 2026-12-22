@@ -1,3 +1,4 @@
+import { balanceView } from './balance.ts'
 import { has } from '../contracts.ts'
 import type { Board } from '../board.ts'
 import { parallelism } from '../parallel.ts'
@@ -36,7 +37,10 @@ export function catalog(reg: Registry, b: Board, now: number, role?: string, req
       ...(adapter.external ? { external: true, guide: adapter.guide } : {}) })
   }
   const meter = currentMeter(b,day)
+  const account = !role || role === 'commander' || role === 'partner' ? balanceView(b, reg.balance, now) : undefined
   const warnings = [
+    ...(account?.stale ? ['余额缺失或过期，请核对最近成功采样时间'] : []),
+    ...(account?.available === false && !account.stale ? ['DeepSeek 账户当前不可用'] : []),
     ...(tokenTarget !== undefined && meter.tokens >= tokenTarget ? ['今日 Token 预算已用完'] : []),
     ...(calls >= callLimit ? ['共享调用次数已用完'] : []),
     ...(meter.blocked ? ['用量超出预估，停止请求'] : []),
@@ -46,7 +50,7 @@ export function catalog(reg: Registry, b: Board, now: number, role?: string, req
   return {
     warnings,
     day, parallelism: parallelism(b, reg.maxWorkers),
-    model: { ...reg.model.descriptor, status: reg.model.status(), meter,
+    model: { ...reg.model.descriptor, status: reg.model.status(), meter, ...(account ? { account } : {}),
       dailyLimit: Number.isFinite(callLimit) ? callLimit : null, used: calls,
       remaining: Number.isFinite(callLimit) ? Math.max(0, callLimit - calls) : null, tokenTarget,
       dailyTokens: reg.meter.dailyTokens, dailyMicros: reg.meter.dailyMicros },

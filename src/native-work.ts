@@ -8,6 +8,7 @@ import { LearningError, prepareLearning } from './learning.ts'
 import { ensureMember } from './memory.ts'
 import { lookupContext } from './information.ts'
 import { runPi, type ToolFeedback } from './pi.ts'
+import { balanceView, refreshBalance } from './resources/balance.ts'
 import { dispatch } from './resources/dispatch.ts'
 import { canRequest, invokeMetered, settleModel } from './resources/gateway.ts'
 import type { Registry } from './resources/registry.ts'
@@ -81,6 +82,23 @@ export async function runSeat(first: Job, signal: AbortSignal, opts: WorkOptions
       return reject(name, index, '请先读取本轮返回的资源回执，再决定是否继续。')
     }
     try {
+      if (d.balance) {
+        const source = reg.balance
+        if (!source) throw new Rejected('未配置 DeepSeek 人民币账户。')
+        edit(b => {
+          check(b, now())
+          if (b.seats[role].suspended) throw new Rejected('岗位已暂停，请等待恢复。')
+        })
+        await refreshBalance(root, page, source, { manual: true, now, signal })
+        return edit(b => {
+          check(b, now())
+          const result = balanceView(b, source, now(), true)
+          const ok = !!result && !result.stale
+          const summary = ok ? '已查询专用账户余额' : '余额刷新失败，旧读数仅供参考'
+          log(b, name, index, ok, summary)
+          return { ok, summary, result }
+        })
+      }
       const vm = d.program ? await engine().catch(()=>{ throw new Rejected('缺少 JS 运行环境，请检查安装。') }) : undefined
       const item = edit(b => {
         const at = now()
@@ -182,7 +200,7 @@ export async function runSeat(first: Job, signal: AbortSignal, opts: WorkOptions
   try {
     await runPi({
       role, powers:first.powers, hostEdit:opts.hostEdit, modelName: opts.modelName ?? reg.model.descriptor.name, request: first.request, signal,
-      reject, execute,
+      reject, execute, canCheckBalance: !!reg.balance,
       async invoke(input) {
         counts.requests++
         const response = await invokeMetered(reg, job.ticket, input, fn => edit(b => {

@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { transact } from './src/store.ts'
 import { boundPage } from './walle.ts'
+import { refreshBalance } from './src/resources/balance.ts'
 import { createRegistry, type Registry } from './src/resources/registry.ts'
 import { sweep } from './src/sweep.ts'
 import { workSweep, type WorkOptions } from './src/work.ts'
@@ -43,11 +44,29 @@ export async function main(args: string[], root = import.meta.dirname, hostEdit 
 type Result = Awaited<ReturnType<typeof workSweep> | ReturnType<typeof sweep>>
 
 // 内嵌的本机试用窗口与命令行共用同一调度循环，模型凭据无需放入进程环境。
-export async function watch({ root, page, resources, modelName, signal, work, once, currentPage, onResult, recovery, hostEdit }: {
+type WatchOptions = {
   root: string, page: string, resources?: Registry, modelName?: string, signal: AbortSignal,
   recovery?: WorkOptions['recovery'], hostEdit?:boolean,
   work: boolean, once: boolean, currentPage?: () => string, onResult?: (result: Result) => void
-}) {
+}
+export async function watch(opts: WatchOptions) {
+  const { root, page, resources, signal, once } = opts
+  const source = resources?.balance
+  if (!source || signal.aborted) return runWatch(opts)
+  const sample = async () => {
+    try {
+      if (signal.aborted || (opts.currentPage && opts.currentPage() !== page)) return
+      await refreshBalance(root, page, source, { signal })
+    } catch { console.error('余额采样未能保存，请检查工作目录和看板。') }
+  }
+  await sample()
+  // 持续工作的 Pi 会话可能跨越多次采样，独立计时不依赖某一轮任务结束。
+  const timer = once ? undefined : setInterval(sample, 60_000)
+  try { return await runWatch(opts) }
+  finally { clearInterval(timer) }
+}
+
+async function runWatch({ root, page, resources, modelName, signal, work, once, currentPage, onResult, recovery, hostEdit }: WatchOptions) {
   let start = true
   while (!signal.aborted) {
     if (currentPage && currentPage() !== page) throw Error('笔记绑定已变更，停止检查。')

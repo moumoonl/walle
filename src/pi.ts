@@ -55,6 +55,7 @@ export function nativeContext(payload: string, history: ToolExchange[]) {
 }
 type Hooks = {
   hostEdit?: boolean
+  canCheckBalance?: boolean
   powers?: readonly import('./contracts.ts').Power[]
   role: string, modelName: string, signal: AbortSignal, request: ModelInput
   invoke(input: ModelInput): Promise<ResourceResult<string>>
@@ -72,7 +73,7 @@ export async function runPi(hooks: Hooks) {
     baseUrl: '', input: ['text'], reasoning: false, contextWindow: 128000, maxTokens: 4096,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   }
-  const catalog = roleTools(hooks.role,hooks.powers,hooks.hostEdit)
+  const catalog = roleTools(hooks.role, hooks.powers, hooks.hostEdit, hooks.canCheckBalance)
   const specs = catalog.map(({ name, description, parameters }) => ({ name, description, parameters }))
   const history: ToolExchange[] = []
   const malformed = new Set<string>()
@@ -100,7 +101,7 @@ export async function runPi(hooks: Hooks) {
         } catch { /* 不向外转发校验库输出的参数或异常 */ }
         const key = JSON.stringify(calls[index])
         const answer = !decision ? reject(name, index, '参数有误，请按工具定义重新填写。')
-          : !decision.lookup && completed.has(key) ? reject(name, index, '此调用已完成，请核对最新看板，避免重放。')
+          : !decision.lookup && !decision.balance && completed.has(key) ? reject(name, index, '此调用已完成，请核对最新看板，避免重放。')
           : await hooks.execute(name, index, decision)
         if (answer.ok) {
           completed.add(key)

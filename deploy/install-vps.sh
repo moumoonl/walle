@@ -65,7 +65,7 @@ if [[ $mode != install ]]; then
     systemctl stop "${restart[@]}"
   fi
   # shellcheck disable=SC2016
-  tar --exclude=node_modules --exclude=.git -cf - deploy AGENTS.md roles src walle.ts test communication README.md RESOURCES.md ARCHITECTURE.md |
+  tar --exclude=node_modules --exclude=.git -cf - deploy AGENTS.md roles src adapters/llm watchdog.ts walle.ts test communication README.md RESOURCES.md ARCHITECTURE.md |
     as_team bash -c '
       set -eu
       umask 077

@@ -1,3 +1,4 @@
+import type { BalanceHistory } from './balance.ts'
 import type { MeterHold, MeterState } from './meter.ts'
 import type { ContextSize } from '../context-usage.ts'
 
@@ -77,4 +78,5 @@ export type LedgerEntry = {
 export type ResourceState = {
   grants: Grant[], ledger: LedgerEntry[],
   meters?: Record<string, MeterState>
+  balanceHistory?: Record<string, BalanceHistory>
 }

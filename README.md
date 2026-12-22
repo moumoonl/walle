@@ -24,7 +24,9 @@ Walle 是一个面向长期目标的多智能体自治框架，旨在解决传�
 | 和伙伴聊天，首次约定目标并启动 | `walle chat` |
 | 查看目标、重新讨论工作约定和报备 | `walle direction`、`walle setup` |
 | 调整每日 Token 预算和动态岗位并发上限 | `walle limits` |
-| 查看服务状态、今日用量、有效并发 | `walle status` |
+| 刷新 DeepSeek 人民币余额、查看每日消耗和预计可用天数 | `walle balance` |
+| 查看服务状态、余额快照、今日用量、有效并发 | `walle status` |
+| [升级已有的一键部署](#已装旧版怎样升级) | 安装命令末尾使用 `bash -s -- upgrade` |
 | 看任务、岗位、报告、经验 | `walle board`、`walle agents`、`walle reports`、`walle learning` |
 | 查消耗明细、已接入资源、账本 | `walle usage`、`walle resources`、`walle ledger` |
 | 暂停或恢复组织工作 | `walle pause`、`walle resume` |
@@ -109,11 +111,27 @@ bash walle-vps.run
 
 核对后输入 `y` 保存，再确认是否启动后台并开启开机自启。取消启动会保留已保存的约定，再次执行 `walle chat` 继续。启动后模型会收到相关工作上下文并可能持续产生费用。
 
-**预算怎样生效**　所有岗位按 UTC+8 共用当天实际记录的输入和输出 Token。达到预算或用量不明时，启用预算的组织会暂停新请求，排队任务保留。在途调用可能超出预算。`off` 关闭这项限制，默认没有每日请求次数限制。用 `walle status` 核对，`walle limits` 可离线调整。费用估算需要配置单价，见[硬限制和计价](RESOURCES.md#模型预算)。
+**预算怎样生效**　所有岗位按 UTC+8 共用当天实际记录的输入和输出 Token。达到预算或用量不明时，启用预算的组织会暂停新请求，排队任务保留。在途调用可能超出预算。`off` 关闭这项限制，默认没有每日请求次数限制。用 `walle status` 核对，`walle limits` 可离线调整。按 Token 估价需要配置单价，见[硬限制和计价](RESOURCES.md#模型预算)。
+
+### 查看 DeepSeek 账户
+
+为 Walle 使用独立的 DeepSeek 人民币账户。官方直连配置复用已有 Key，无需填写单价或另一套凭据。`walle balance` 或终端对话中的 `/balance` 会立即查询[账户余额](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)，`walle status` 只读本地快照。`walle usage` 继续按岗位和请求统计 Token。
+
+运行中的看门狗约每 10 分钟采样一次。首次查询建立基准，后续用总余额减少量估算消耗。近 7 个自然日累计至少 1 小时有效观测且有消耗后，才会估算还能运行几天。样本不足一天时波动可能很大。详见[人民币记账口径](RESOURCES.md#人民币余额与消耗)。
+
+专用账户中的人民币就是组织运行模型的资金。指挥官和伙伴会在工作上下文中看到资金摘要，所有岗位都可以在工作时调用只读工具 `check_balance` 查询最新余额。怎样安排任务、调整组织和使用资源由指挥官决定，余额变化不会自动改写你设定的预算。
 
 ### 已装旧版怎样升级
 
-如果还在旧向导中，输入 `/quit` 后重新执行上方安装命令。未保存的 Key 需要重新输入。已完成的旧版一键部署会先核对文件、备份替换的代码并保留看板、记忆和配置。运行中的服务会先询问是否允许短暂重启。遇到本地代码改动或自主发布版本请手动合并。新版环境重复执行安装命令只提示下一步。
+一键部署过的 VPS 无需卸载。在终端退出旧向导或对话，确认没有正在执行的任务，再运行以下命令。只重复首次安装命令可能会跳过更新。
+
+```bash
+curl -4fL --progress-bar https://raw.githubusercontent.com/moumoonl/walle/main/install.sh | bash -s -- upgrade
+```
+
+如果服务正在运行，输入 `y` 允许短暂重启。升级会核对文件，备份将替换的代码到 `/home/walle/walle-backup.*/`，保留看板、记忆、密钥和预算。遇到本地代码改动或自主发布版本请手动合并。通过 Tabby 上传新安装包时可执行 `bash walle-vps.run upgrade`。
+
+升级后运行 `walle status` 检查服务。换用专用账号时，运行 `walle config` 输入新 Key。再运行 `walle balance` 检查人民币余额。原先未启动的服务保持停止，执行 `walle chat` 可继续引导。
 
 已保存的请求次数和并发硬限继续有效。可先用 `walle limits` 设定 Token 预算，再用 `walle config` 明确选择移除旧限制，随后用 `walle limits` 重新确定并发上限。
 
@@ -301,7 +319,7 @@ cd "$HOME/team" &&
 node --env-file="$HOME/walle.env" walle.ts setup --check
 ```
 
-应能看到本地 Pi 依赖、模型地址与名称已配置、密钥已设置、Token 用量和并发上限。此时“尚未设定长期目标”符合预期。`--check` 不发出模型请求，鉴权、余额和工具调用要到试跑时才能验证。Walle 不会自行读取这个文件，手工运行与后台服务均通过 [Node 的 `--env-file` 参数](https://nodejs.org/api/cli.html#--env-filefile) 加载。终端里已导出的同名变量优先。
+应能看到本地 Pi 依赖、模型地址与名称已配置、密钥已设置、Token 用量和并发上限。此时“尚未设定长期目标”符合预期。`--check` 不发出模型请求，可手动执行 `node --env-file="$HOME/walle.env" walle.ts balance` 查询余额，模型工具调用要到试跑时才能验证。Walle 不会自行读取这个文件，手工运行与后台服务均通过 [Node 的 `--env-file` 参数](https://nodejs.org/api/cli.html#--env-filefile) 加载。终端里已导出的同名变量优先。
 
 - **接口**使用完整的 [DeepSeek Chat Completions 地址和模型名](https://api-docs.deepseek.com/)。Walle 调用 DeepSeek 官方接口时显式关闭[思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)，以便连续调用工具。其他兼容端点使用其自身默认设置。
 - **额度**按 UTC+8 自然日计算。示例未设每日请求次数限制。手动部署请在启动前用 `node --env-file="$HOME/walle.env" walle.ts limits` 设置每日 Token 预算和动态岗位并发上限。单项任务可能多次请求，次数不能折算成固定金额。请在服务商侧控制支出，按需配置 [Token、费用和工具额度](RESOURCES.md#模型预算)。

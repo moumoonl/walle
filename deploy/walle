@@ -65,6 +65,7 @@ help_text() {
   echo '首次使用    walle config 配置 DeepSeek → walle chat 约定目标并启动'
   echo '日常对话    walle chat 对话 · direction 方向 · setup 更新约定 · limits 调整 Token 预算和并发'
   echo '了解进度    walle status 服务与今日用量 · board 看板 · agents 岗位 · reports 报告 · learning 经验'
+  echo '资金情况    walle balance 刷新余额、日均消耗和预计可用天数'
   echo '核对消耗    walle usage 用量明细 · resources 资源和额度 · ledger 账本'
   echo '管理服务    walle logs 日志 · stop 停止本次运行 · start 启动 · pause 暂停工作 · resume 恢复'
   echo '飞书私聊    walle channel setup 配置 · channel status 查看 · channel logs 日志'
@@ -126,7 +127,7 @@ case ${1:-help} in
     systemctl start walle.service
     verify_service ;;
   chat) open_chat ;;
-  setup|limits|reports|direction|agents|resources|usage|board|ledger|learning|pause|resume|retry-work|feedback|wake)
+  setup|limits|balance|reports|direction|agents|resources|usage|board|ledger|learning|pause|resume|retry-work|feedback|wake)
     require_config
     cli "$@" ;;
   help|-h|--help) help_text ;;
