@@ -39,14 +39,25 @@ Walle 是一个面向长期目标的多智能体自治框架，旨在解决传�
 **建议先用一键安装。** 在一台全新的 Ubuntu 24.04 VPS 上，用 root 或有 sudo 权限的管理员登录 SSH，在交互终端执行这一行。需要 Bash、curl、systemd、x86-64 或 ARM64。脚本适用于使用 apt 的 Ubuntu / Debian 主机。
 
 ```bash
-(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; echo '正在下载 Walle 安装入口'; curl -4 --http1.1 -fL --progress-bar --connect-timeout 8 --max-time 35 --retry 2 -o "$f" https://raw.githubusercontent.com/moumoonl/walle/main/install.sh; bash "$f")
+curl -4fL --progress-bar https://raw.githubusercontent.com/moumoonl/walle/main/install.sh | bash
 ```
 
 这条命令会下载并执行本仓库 `main` 分支代码。可先审阅[安装入口](https://github.com/moumoonl/walle/blob/main/install.sh)和[部署脚本](https://github.com/moumoonl/walle/tree/main/deploy)。它会使用管理员权限安装依赖、创建独立用户、注册 `walle` 命令和 systemd 服务。应用由普通用户运行，无需开放公网端口。已有同名用户、目录、命令或服务的手工部署会保留原状，不自动接管。
 
 ### 怎么看安装进度
 
-终端会先提示下载安装入口和项目源码。入口用 IPv4、HTTP/1.1，连接超时 8 秒，单次下载最多 35 秒，可重试两次。脚本完整下载后才执行。源码优先取 GitHub 压缩包，失败后在有 Git 的主机上切换到带进度的 Git 拉取。
+终端先显示安装脚本的下载进度。看到「Walle · 正在检查 VPS 和已有安装」就表示安装脚本已启动。随后会下载项目源码，优先使用 GitHub 压缩包，失败时会尝试用 Git 拉取。
+
+<details>
+<summary>一直没看到检查提示，或下载入口时报错</summary>
+
+如果仍在等待，按 `Ctrl+C` 退出。下面的命令切换到 HTTP/1.1，限制等待时间并自动重试。它会在当前目录写入 `walle-install.sh`，下载成功后才执行。
+
+```bash
+curl -4fL --http1.1 --connect-timeout 8 --max-time 35 --retry 2 -o walle-install.sh https://raw.githubusercontent.com/moumoonl/walle/main/install.sh && bash walle-install.sh
+```
+
+</details>
 
 ```text
 [--------------]   0%  1/7  安装系统依赖 · 使用 VPS 自带的 apt 源
@@ -116,14 +127,8 @@ bash walle-vps.run
 | --- | --- |
 | 正在首次安装 | 配置模型后运行 `walle channel setup`，准备好下面的应用凭据。 |
 | 已有新版管理命令 | 在 VPS 运行 `walle channel setup`。同一应用轮换密钥也用此命令。 |
-| 旧版一键部署，`walle help` 没有 `channel` | 先确认没有在途任务，再执行下方升级命令。 |
+| 旧版一键部署，`walle help` 没有 `channel` | 先按[旧版升级说明](#已装旧版怎样升级)更新，再执行 `walle channel setup`。 |
 | 手动部署 | 使用下方的手动接入说明。 |
-
-```bash
-(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; echo '正在下载 Walle 安装入口'; curl -4 --http1.1 -fL --progress-bar --connect-timeout 8 --max-time 35 --retry 2 -o "$f" https://raw.githubusercontent.com/moumoonl/walle/main/install.sh; bash "$f" channel)
-```
-
-升级命令只处理原有一键部署。首次升级需确认短暂停止工作服务，核对原版文件，备份被替换的代码到 `/home/walle/walle-backup.*/`，检查新版能否加载，再恢复原先运行中的服务。遇到受影响文件有改动或存在自主发布版本会停止，需人工合并。不会重建看板、记忆、资源或模型配置。后续单独配置飞书无需重启工作服务。
 
 **完成一次绑定**
 
