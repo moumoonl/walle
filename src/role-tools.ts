@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { arr, bool, compile, int, obj, oneOf, opt, str, union, type Properties, type Schema, type StaticObject } from '@earendil-works/pi-schema'
 import { powers, type Power } from './contracts.ts'
 import { stages } from './board.ts'
@@ -95,7 +93,7 @@ const partner = [
   tool('reply', '答复人的反馈并结清该卡。每张来自 human 的 ready 卡单独答复。', { card, text, end_turn }, a => action('reply', a.card, a.text)),
   tool('propose_goal', '向指挥官提出目标并通知接手。含完成条件和依据。', { title, criteria, reason, end_turn },
     a => action('suggest', a.title, a.criteria, a.reason)),
-  tool('publish_report', '向人发布本地进展或结论。用于主动汇报，回答反馈卡用 reply。', { text, end_turn }, a => action('report', a.text)),
+  tool('publish_report', '向人主动汇报、提示风险或发起讨论。会写入报告并投递至已绑定私聊。回答反馈卡用 reply。', { text, end_turn }, a => action('report', a.text)),
   tool('create_trial', '登记伙伴自办的可逆试验任务。', { title, criteria, scope: text }, a => action('trial', a.title, a.criteria, a.scope)),
 ]
 
@@ -199,7 +197,7 @@ export function roleTools(role: string, rights: readonly Power[] = role === 'com
 }
 
 export function nativeInstructions(root: string, role: string): string {
-  return [readFileSync(join(root,'AGENTS.md'),'utf8'), roleGuide(root, role), `
+  return [roleGuide(root, role), `
 已登录本席。根据最新快照和唤醒原因实际工作，变更必须调用提供的原生工具。每次调用只做一件事。可以在一次响应中发出多个调用，系统按顺序逐个提交并分别返回结果。涉及新卡号、执行结果或验收证据时，等读到实际结果再继续。
 cards 是当前看板实况，stage 和 receipts.output 由程序直接提供，足以核验时直接决策。resources.grants 是实际授权。inbox 是唤醒原因，可能已经处理。ready 表示已派发或已接纳，review 才可验收，done 已完成。下属还在执行时可直接休眠等交付，无需轮询。
 directory 是额外的历史目录。只有存在具体信息缺口时才值得查询，每次继续推理都计费。已知编号可直接 read_context 批量取原文，未知编号可 search_context。仅有目录的卡先读 card:编号再修改。资料只供判断，版本变化以新快照为准。

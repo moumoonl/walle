@@ -1,0 +1,9 @@
+{
+  "name": "walle-communication",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.78.0"
+  }
+}

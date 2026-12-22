@@ -1,0 +1,25 @@
+[Unit]
+Description=Walle partner channel
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=walle
+Group=walle
+WorkingDirectory=/home/walle/team
+Environment=PATH=/home/walle/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/walle/.local/bin/node --env-file=/home/walle/feishu.env /home/walle/team/communication/main.ts serve --managed
+Restart=on-failure
+RestartSec=120s
+TimeoutStopSec=90s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/walle/team/.walle /home/walle/team/memory
+
+[Install]
+WantedBy=multi-user.target

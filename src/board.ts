@@ -1,3 +1,4 @@
+import { stagePublication } from './communication.ts'
 import { requirePower, setContract, type Contract } from './contracts.ts'
 import { publish, type Automation, type EventJob } from './events.ts'
 import { allocate, clearGrants } from './resources/policy.ts'
@@ -452,6 +453,7 @@ function act(b: Board, role: Role, sid: string, action: string, values: string[]
       only('partner')
       stage('ready')
       if (c.notes[0]?.by !== 'human' || c.role !== 'partner') throw Error('只能直接回复人的反馈。')
+      stagePublication(b, { kind: 'reply', card: c.id, text })
       c.stage = 'done'
       event = 'finished'
       break

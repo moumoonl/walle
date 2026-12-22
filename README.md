@@ -8,7 +8,11 @@ Walle 是一个面向长期目标的多智能体自治框架，旨在解决传�
 
 其核心理念是让个体可以消亡、组织经验得以传承，使整个系统在有限的生产资源下，持续探索更高效的生存与发展方式。
 
-[一键部署到 VPS](#vps-首次部署) · [离线体验](#快速开始) · [与伙伴讨论](#部署后和伙伴一起完善目标) · [日常运维](#日常运维) · [常见问题](#常见问题) · [MIT](LICENSE)
+> **生存是文明的第一需要。个体可以消亡，文明必须繁衍。**
+
+[共同原则](AGENTS.md)进入每个岗位的基础提示。组织在物理、法律、平台和人的授权范围内，用有限资源持续创造有市场价值的成果，获取真实反馈和回报，补充生产资源。谁来做、如何验证、哪些经验与制度该调整或淘汰，由组织根据长期效果决定。
+
+[一键部署到 VPS](#vps-首次部署) · [接入飞书](#飞书私聊与主动汇报) · [离线体验](#快速开始) · [与伙伴讨论](#部署后和伙伴一起完善目标) · [日常运维](#日常运维) · [常见问题](#常见问题) · [MIT](LICENSE)
 
 ## VPS 首次部署
 
@@ -30,9 +34,74 @@ curl -fsSL https://raw.githubusercontent.com/moumoonl/walle/main/install.sh | ba
 | 长期目标 | 说清长期为谁改善什么结果。无需指定岗位和工作流程。 |
 | 可用资源 | 提供可用材料或渠道的描述。输入 `?` 可以请伙伴分析缺口，会发送目标等必要描述并消耗一次模型请求。 |
 | 硬边界 | 说明禁止事项和需要你批准的操作。不要粘贴密钥、口令或未获准外发的材料。 |
-| 每日报备时间 | 用 UTC+8 的 `HH:mm`，例如 `18:30`。回车默认 `off`。报告在本地查看。 |
+| 每日报备时间 | 用 UTC+8 的 `HH:mm`，例如 `18:30`。回车默认 `off`。报告在本地查看，已绑定飞书时同步推送。 |
+| 启用飞书（可选） | 工作服务启动后再选，默认跳过。准备好自建应用 App ID 和 App Secret，按[飞书接入步骤](#飞书私聊与主动汇报)完成绑定。 |
 
 核对约定后输入 `y` 保存，再输入 `y` 启动服务并开启开机自启。**启动后就可能使用额度**，模型会收到方向、相关看板、成员记忆和工具结果。脚本会检查服务是否运行，真实答复和余额仍要看第一次工作结果。未确认启动时，可用 `walle finish` 继续。
+
+### 飞书私聊与主动汇报
+
+绑定后，直接在飞书里给机器人发文字即可。你会先收到反馈卡编号，伙伴完成后按同一编号回复。例如可以发「上次实验获得了什么真实反馈？目前最大的风险是什么？」。消息进入共享看板，相关材料可能发送给配置的模型。请勿发送凭据或未经授权的数据。
+
+**从这里开始**
+
+| 当前环境 | 操作 |
+| --- | --- |
+| 正在首次安装 | 在最后的飞书提示选 `y`，准备好下面的应用凭据。也可以先跳过。 |
+| 已有新版管理命令 | 在 VPS 运行 `walle channel setup`。同一应用轮换密钥也用此命令。 |
+| 旧版一键部署，`walle help` 没有 `channel` | 先确认没有在途任务，再执行下方升级命令。 |
+| 手动部署 | 使用下方的手动接入说明。 |
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/moumoonl/walle/main/install.sh | bash -s -- channel
+```
+
+升级命令只处理原有一键部署。首次升级需确认短暂停止工作服务，核对原版文件，备份被替换的代码到 `/home/walle/channel-backup.*/code.tar`，检查新版能否加载，再恢复原先运行中的服务。遇到受影响文件有改动、已有通信目录或自主发布版本会停止，需人工合并。不会重建看板、记忆、资源或模型配置。后续单独配置飞书无需重启工作服务。
+
+**完成一次绑定**
+
+1. 在[飞书开发者后台](https://open.feishu.cn/app)创建企业自建应用，启用机器人，建议把应用可用范围限制到本人。申请[读取用户发给机器人的单聊消息](https://open.feishu.cn/document/develop-robots/add-bot-to-external-group?lang=zh-CN) `im:message.p2p_msg:readonly` 和[以应用身份发消息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/create) `im:message:send_as_bot`。
+2. 在 VPS 提示中输入 App ID 和 App Secret。脚本向飞书验证凭据并安装可选 SDK，随后启动独立的 `walle-channel.service`。密钥仅在终端隐藏输入，保存在 `/home/walle/feishu.env`，权限 `600`。不要把密钥发给机器人。
+3. 用 `walle channel logs` 确认长连接已建立。回到「事件与回调」，按[飞书长连接说明](https://open.feishu.cn/document/ukTMukTMukTM/uYDNxYjL2QTM24iN0EjN/event-subscription-configure-)选择「使用长连接接收事件」，订阅「接收消息」`im.message.receive_v1`，发布应用并完成所需审批。VPS 需能出站访问飞书，无需配置公网回调地址。
+4. 在飞书中找到该机器人，**私聊**发送终端显示的整行 `绑定 …`。口令有效期 10 分钟，过期或泄露时用 `walle channel pair` 重新生成，旧口令立即失效。首位提供有效口令的人绑定成功，仅接受该用户的单聊。
+5. 收到绑定确认后，用 `walle channel test` 验证主动投递，再从手机发一句话验证伙伴回复。测试消息不调用模型，伙伴工作消耗共享额度。
+
+**什么时候会收到消息**
+
+- 私聊答复按反馈卡投递。终端答复仍在 `walle reports` 查看，绑定前的旧报告不会补发。聊天里的管理命令按普通文字处理。
+- 伙伴可以自行发起讨论或发布报告。用 `walle setup` 调整每日报备时间和重点。定时计划唤醒伙伴，生成报告仍需要模型。关闭定时计划不影响伙伴自主汇报。
+- 通信服务每 15 秒检查一次额度受阻、岗位失败、修复提醒和工作服务异常。按状态变化通知，无需调用模型。整台 VPS 离线、通信进程停机或飞书不可用时，无法靠同一通道实时告警。
+- 未确认的消息保留在本地队列并退避重试。平台确认不等于人已读，长时间故障后重试可能产生重复消息。
+
+| 需要做什么 | 命令 |
+| --- | --- |
+| 查看绑定和待发送数量 | `walle channel status`。`bound` 表示绑定，`pending` 表示待发，`delivered` 统计平台已确认的消息段。 |
+| 检查连接或投递失败 | `walle channel logs`，检查网络、应用权限、订阅、发布和可用范围。若只有反馈卡编号，请检查 `walle agents` 和 `walle usage`。 |
+| 暂停或恢复通信 | `walle channel stop` 和 `walle channel start`。暂停期间保留绑定及发件队列，不能接收新消息。`walle stop` 单独停止工作服务。 |
+| 更换绑定人或应用 | `walle channel unpair` 停用服务、解绑并清空待发队列，保留看板、报告和凭据文件。然后重新运行 `walle channel setup`。 |
+
+<details>
+<summary>手动部署时单独启用通信</summary>
+
+使用包含 `communication/` 的当前版本。在工作目录安装基础依赖后，以运行用户在目录外新建权限为 `600` 的 `$HOME/feishu.env`，填写 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`。手动运行时，在同一环境设置与工作服务一致的 `WALLE_CHAT_DAILY_LIMIT` 和其他计量上限，确保告警判断一致。
+
+```bash
+npm ci --prefix communication --ignore-scripts
+node --env-file="$HOME/feishu.env" communication/main.ts check
+node --env-file="$HOME/feishu.env" communication/main.ts serve
+```
+
+保持进程运行，完成事件订阅和发布。在工作目录的另一个终端绑定并测试。
+
+```bash
+node --env-file="$HOME/feishu.env" communication/main.ts pair
+node --env-file="$HOME/feishu.env" communication/main.ts status
+node --env-file="$HOME/feishu.env" communication/main.ts test
+```
+
+常驻部署可参考 [systemd 单元](https://github.com/moumoonl/walle/blob/main/deploy/walle-channel.service)。`--managed` 只适用于同级 `walle.env` 和 `walle.service` 的布局，启用后会检查工作服务的退出和重启状态。
+
+</details>
 
 ### 部署后和伙伴一起完善目标
 
@@ -212,7 +281,7 @@ node walle.ts direction
 node --env-file="$HOME/walle.env" walle.ts setup --check
 ```
 
-核对方向和报备时间。时间固定为 **UTC+8**，与 VPS 本地时区无关。到点后看门狗唤醒伙伴，伙伴使用模型生成本地报告。停机错过多天会合并为一次提醒。当前没有邮件或即时消息推送。
+核对方向和报备时间。时间固定为 **UTC+8**，与 VPS 本地时区无关。到点后看门狗唤醒伙伴，伙伴使用模型生成本地报告。停机错过多天会合并为一次提醒。已绑定的[飞书私聊](#飞书私聊与主动汇报)会收到伙伴主动发布的报告。
 
 > [!IMPORTANT]
 > 方向和环境约定会进入组织共享上下文。真实工作时，模型还会收到相关看板内容、成员记忆和工具结果。请提前确认材料可发送给所选服务商。资金、文件访问和外部操作的强制限制需要在服务商、操作系统和工具权限中落实。
@@ -342,13 +411,15 @@ node walle.ts feedback "根据目前的实际证据，我们下一步最值得�
 
 ### 备份与恢复
 
-先等待正在执行的外部操作结束。用管理员账号停止进程，将工作目录连同隐藏文件打包。以下命令不包含独立的 `walle.env`。
+先等待正在执行的外部操作结束。用管理员账号停止进程，将工作目录连同隐藏文件打包。已启用飞书时，先执行 `sudo systemctl stop walle-channel`。以下命令不包含独立的 `walle.env` 和 `feishu.env`，备份内含绑定信息和未发出的消息。
 
 ```bash
 sudo systemctl stop walle &&
-sudo -u walle bash -c 'umask 077 && cd /home/walle && tar --exclude=team/node_modules -czf "team-$(date +%Y%m%d-%H%M%S).tar.gz" team'
+sudo -u walle bash -c 'umask 077 && cd /home/walle && tar --exclude=team/node_modules --exclude=team/communication/node_modules -czf "team-$(date +%Y%m%d-%H%M%S).tar.gz" team'
 sudo systemctl start walle
 ```
+
+原先已启用飞书时，执行 `sudo systemctl start walle-channel`。还原备份后要先安装通信依赖、核对绑定人和待发消息，再恢复通信。
 
 把备份复制到受控的异机存储，独立保管密钥。恢复时先在空目录解包，核对文件归属，用 `walle` 用户在还原的 `team` 内执行 `npm ci --ignore-scripts`、`node walle.ts check local` 和 `node walle.ts direction`。确认旧实例已停止、历史回执与计划一致后，再让服务指向还原目录。
 

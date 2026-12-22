@@ -11,7 +11,7 @@ import { activePlan, canWake } from './wake.ts'
 
 export function roleGuide(root: string, role: Role) {
   const file = role === 'partner' || role === 'commander' ? role : 'member'
-  return readFileSync(join(root, 'roles', file + '.md'), 'utf8').trim()
+  return ['AGENTS.md', 'roles/' + file + '.md'].map(name => readFileSync(join(root, name), 'utf8').trim()).join('\n\n')
 }
 
 // 旧项目曾经离任的成员可能只留有个人文件。自动设岗不得继承他们的身份。

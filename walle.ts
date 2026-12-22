@@ -31,6 +31,8 @@ const files = [
   'walle.ts', 'walle.test.ts', 'watchdog.ts', 'guard.mjs', 'roles/partner.md', 'roles/commander.md',
   'test/autonomy.test.ts', 'src/source.ts', 'src/contracts.ts', 'src/events.ts', 'src/programs.ts',
   'src/board.ts', 'src/store.ts', 'src/timing.ts', 'src/wake.ts', 'src/briefing.ts', 'src/memory.ts',
+  'src/communication.ts', 'communication/gateway.ts', 'communication/feishu.ts', 'communication/main.ts',
+  'communication/package.json', 'communication/package-lock.json', 'communication/configure.sh', 'test/communication.test.ts',
   'src/setup.ts', 'test/setup.test.ts',
   'src/learning.ts', 'src/notes.ts', 'demo-learning.ts',
   'src/information.ts', 'src/context-usage.ts', 'test/information.test.ts',
@@ -119,7 +121,7 @@ function brief(board: Board, role: Role, personal: boolean, current?: string) {
   const consensus = readMemory(home, 'consensus').text
   const journals = readJournals(home)
   const rules = activeRules(journals.history.text)
-  return [entry, read('AGENTS.md'), roleGuide(home, role), seat.duty ?? '', consensus,
+  return [entry, roleGuide(home, role), seat.duty ?? '', consensus,
     '## 已采纳的制度', rules.join('\n') || '暂无已采纳的工作制度。',
     '## 环境、试验与经验', publicJSON(learningView(journals)),
     personal ? visibleNotes(readMemory(home, 'self', seat.member).text, 'self') : '公开接手说明不含个人笔记。登记后可用 as 会话 brief。',

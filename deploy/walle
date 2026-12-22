@@ -30,7 +30,39 @@ status() {
   systemctl is-active walle.service || true
   if [[ -f $envfile ]]; then cli setup --check; else echo '配置未完成，运行 walle finish。'; fi
 }
+channel_cli() {
+  as_team "$base/.local/bin/node" --env-file="$base/feishu.env" "$base/team/communication/main.ts" "$@"
+}
+channel() {
+  local unit=walle-channel.service confirm
+  case ${1:-status} in
+    setup)
+      as_team /bin/bash "$base/team/communication/configure.sh"
+      systemctl enable "$unit"
+      systemctl restart "$unit"
+      echo '在飞书开发者后台选择长连接，订阅 im.message.receive_v1，发布版本并确认自己可用。'
+      echo '请在机器人私聊中完成绑定。口令过期可用 walle channel pair 重新生成。'
+      channel_cli pair ;;
+    status)
+      systemctl is-active "$unit" || true
+      if [[ -f $base/feishu.env ]]; then channel_cli status; else echo '未配置。运行 walle channel setup。'; fi ;;
+    logs) journalctl -u "$unit" -n 30 --no-pager ;;
+    pair|test)
+      systemctl is-active --quiet "$unit" || { echo '请先运行 walle channel setup 或 walle channel start。'; return 1; }
+      channel_cli "$1" ;;
+    unpair)
+      read -r -p '解绑并清空待发送消息？已交给平台的消息无法撤回 [y/N] > ' confirm
+      if [[ $confirm == y || $confirm == Y || $confirm == 确认 ]]; then
+        systemctl disable --now "$unit"
+        as_team "$base/.local/bin/node" "$base/team/communication/main.ts" unpair
+      fi ;;
+    start) systemctl enable --now "$unit" ;;
+    stop) systemctl disable --now "$unit" ;;
+    *) echo 'walle channel setup | status | pair | test | logs | stop | start | unpair'; return 1 ;;
+  esac
+}
 help_text() {
+  echo 'walle channel setup 配置飞书 · channel status 绑定状态 · channel logs 通信日志'
   echo 'walle chat 对话 · setup 完整引导 · config 更换 Key 和额度 · status 查看配置'
   echo 'walle reports 报告 · resources 可用资源 · usage 消耗 · board 看板 · agents 岗位'
   echo 'walle logs 服务日志 · stop 停服务并保留计划 · start 启动 · finish 继续安装'
@@ -61,7 +93,14 @@ case ${1:-help} in
       exit 0
     fi
     systemctl enable --now walle.service
-    verify_service ;;
+    verify_service
+    if [[ ! -f $base/feishu.env ]] && read -r -p '现在接入飞书私聊、主动汇报和告警？也可以稍后运行 walle channel setup [y/N] > ' confirm &&
+       [[ $confirm == y || $confirm == Y || $confirm == 确认 ]]; then
+      channel setup
+    fi ;;
+  channel)
+    case ${2:-status} in status|logs) ;; *) lock_config ;; esac
+    channel "${2:-status}" ;;
   config)
     lock_config
     configure

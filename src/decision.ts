@@ -1,6 +1,5 @@
+import { stagePublication } from './communication.ts'
 import { has } from './contracts.ts'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { change, sessionRole } from './board.ts'
 import type { Board, Role } from './board.ts'
 import { roleGuide, staffedChange } from './context.ts'
@@ -13,7 +12,7 @@ import { parseInstant } from './timing.ts'
 
 // 仅保留旧离线适配器使用的序列化协议。原生 Pi 从当前职权生成具名工具。
 export function instructions(root: string, role: Role) {
-  return [readFileSync(join(root, 'AGENTS.md'), 'utf8'), roleGuide(root, role),
+  return [roleGuide(root, role),
     '本次是离线协议回放。返回 JSON 对象 {"summary":"公开摘要","actions":[],"memory":{},"next":[]}。'].join('\n')
 }
 
@@ -103,6 +102,7 @@ export function applyDecision(root: string, b: Board, sid: string, d: Decision, 
       }
     } else if (op === 'report') {
       if (role !== 'partner' || args.length !== 1) throw Error('只有伙伴可汇报。')
+      stagePublication(b, { kind: 'report', text: args[0] })
       reports.push(args[0])
     } else if (op === 'tell') {
       run(op, ...args)
