@@ -32,7 +32,7 @@ const files = [
   'test/autonomy.test.ts', 'src/source.ts', 'src/contracts.ts', 'src/events.ts', 'src/programs.ts',
   'src/board.ts', 'src/store.ts', 'src/timing.ts', 'src/wake.ts', 'src/briefing.ts', 'src/memory.ts',
   'src/communication.ts', 'communication/gateway.ts', 'communication/feishu.ts', 'communication/main.ts',
-  'communication/package.json', 'communication/package-lock.json', 'communication/configure.sh', 'test/communication.test.ts',
+  'communication/package.json', 'communication/package-lock.json', 'communication/configure.sh', 'deploy/downloads.sh', 'test/communication.test.ts',
   'src/setup.ts', 'test/setup.test.ts',
   'src/learning.ts', 'src/notes.ts', 'demo-learning.ts',
   'src/information.ts', 'src/context-usage.ts', 'test/information.test.ts',

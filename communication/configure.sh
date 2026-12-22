@@ -20,7 +20,10 @@ printf 'FEISHU_APP_ID=%s\nFEISHU_APP_SECRET=%s\n' "$app" "$secret" > "$tmp"
 unset secret
 node --env-file="$tmp" main.ts check
 if [[ ! -d node_modules/@larksuiteoapi/node-sdk ]] || ! cmp -s package-lock.json node_modules/.walle-lock; then
-  npm ci --ignore-scripts --no-audit --no-fund
+  # shellcheck source=deploy/downloads.sh
+  source ../deploy/downloads.sh
+  echo '正在安装飞书通信依赖。'
+  walle_npm_ci
   cp package-lock.json node_modules/.walle-lock
 fi
 node --input-type=module -e 'await import("@larksuiteoapi/node-sdk")'

@@ -19,10 +19,50 @@ Walle 是一个面向长期目标的多智能体自治框架，旨在解决传�
 **建议先用一键安装。** 在一台全新的 Ubuntu 24.04 VPS 上，用 root 或有 sudo 权限的管理员登录 SSH，在交互终端执行这一行。需要 Bash、curl、systemd、x86-64 或 ARM64。脚本适用于使用 apt 的 Ubuntu / Debian 主机。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/moumoonl/walle/main/install.sh | bash
+(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; echo '正在下载 Walle 安装入口'; curl -4 --http1.1 -fL --progress-bar --connect-timeout 8 --max-time 35 --retry 2 -o "$f" https://raw.githubusercontent.com/moumoonl/walle/main/install.sh; bash "$f")
 ```
 
 这条命令会下载并执行本仓库 `main` 分支代码。可先审阅[安装入口](https://github.com/moumoonl/walle/blob/main/install.sh)和[部署脚本](https://github.com/moumoonl/walle/tree/main/deploy)。它会使用管理员权限安装依赖、创建独立用户、注册 `walle` 命令和 systemd 服务。应用由普通用户运行，无需开放公网端口。已有同名用户、目录、命令或服务的手工部署会保留原状，不自动接管。
+
+### 怎么看安装进度
+
+终端会先提示下载安装入口和项目源码。入口用 IPv4、HTTP/1.1，连接超时 8 秒，单次下载最多 35 秒，可重试两次。脚本完整下载后才执行。源码优先取 GitHub 压缩包，失败后在有 Git 的主机上切换到带进度的 Git 拉取。
+
+```text
+[--------------]   0%  1/7  安装系统依赖 · 使用 VPS 自带的 apt 源
+[##------------]  14%  2/7  准备独立用户和项目模板
+[####----------]  28%  3/7  准备 Node.js 24
+[######--------]  42%  4/7  初始化组织工作目录
+[########------]  57%  5/7  安装项目依赖
+[##########----]  71%  6/7  检查模型运行环境与故障恢复入口
+[############--]  85%  7/7  注册管理命令和 systemd 服务
+[##############] 100%  完成  程序安装完成 · 接下来配置模型和长期目标
+```
+
+总进度按已完成的安装阶段计算。文件下载使用 curl 进度条，服务端未提供总大小时只显示活动状态。npm 安装持续显示已等待的时间。达到 100% 后仍需按提示设置目标、密钥和额度，再确认是否启动。
+
+Node.js 和 npm 会并行试下各候选源的样本，先用响应快的，失败后换源。Node.js 24.24.0 支持官方源、npmmirror 和清华镜像，按项目内固定的[官方校验值](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt)核验后解压。项目和飞书依赖在 npm 官方源与 [npmmirror](https://registry.npmmirror.com/) 之间选择，保留锁文件完整性校验。只对本次安装生效，不改系统软件源或全局 npm 设置。
+
+**中断后**可以重新执行同一条命令。已安装的 Node.js、工作目录和 npm 缓存会保留，通过检查且锁文件未变的依赖可以复用。已完成安装但未配置时，直接运行 `walle finish`。
+
+<details>
+<summary>VPS 连不上 GitHub 时，用 Tabby 上传单文件安装包</summary>
+
+在能访问仓库的电脑上，进入已更新的 Walle 源码目录，运行以下命令。只打包当前 Git 提交中的文件，不包含本地工作目录的私有记忆或密钥。
+
+```bash
+bash deploy/bundle.sh > ../walle-vps.run
+```
+
+用 Tabby 的 SFTP 把生成的 `walle-vps.run` 上传到 VPS 当前目录，然后在 SSH 终端执行以下命令。
+
+```bash
+bash walle-vps.run
+```
+
+安装包会校验内置源码，跳过 GitHub 下载。请只使用自己生成或来自可信渠道的安装包。VPS 仍需能访问系统软件源、Node.js 和 npm 的至少一个可用下载源。已有旧版一键部署只补装飞书时用 `bash walle-vps.run channel`。
+
+</details>
 
 ### 安装时只需回答这些问题
 
@@ -53,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/moumoonl/walle/main/install.sh | ba
 | 手动部署 | 使用下方的手动接入说明。 |
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/moumoonl/walle/main/install.sh | bash -s -- channel
+(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; echo '正在下载 Walle 安装入口'; curl -4 --http1.1 -fL --progress-bar --connect-timeout 8 --max-time 35 --retry 2 -o "$f" https://raw.githubusercontent.com/moumoonl/walle/main/install.sh; bash "$f" channel)
 ```
 
 升级命令只处理原有一键部署。首次升级需确认短暂停止工作服务，核对原版文件，备份被替换的代码到 `/home/walle/channel-backup.*/code.tar`，检查新版能否加载，再恢复原先运行中的服务。遇到受影响文件有改动、已有通信目录或自主发布版本会停止，需人工合并。不会重建看板、记忆、资源或模型配置。后续单独配置飞书无需重启工作服务。

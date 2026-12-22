@@ -68,6 +68,7 @@ test('飞书可单独安装，密钥校验失败不覆盖原值，配对和解�
   `)
   const env = { HOME: home, PATH: home + ':' + dirname(process.execPath) + ':/usr/bin:/bin', NODE_OPTIONS: '--import='+mock }
   // 模拟可选依赖安装，离线测试从不连接 npm 或飞书。
+  writeFileSync(join(home, 'curl'), '#!/bin/bash\necho 0.02\n', { mode: 0o700 })
   writeFileSync(join(home, 'npm'), '#!/bin/bash\nset -eu\nmkdir -p node_modules/@larksuiteoapi/node-sdk\ntouch node_modules/@larksuiteoapi/node-sdk/index.js\n', { mode: 0o700 })
   function configure(input: string, expected: number) {
     const result = spawnSync('/bin/bash', [join(dir, 'configure.sh')], { env, input, encoding: 'utf8' })

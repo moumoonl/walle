@@ -4,6 +4,8 @@ set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [[ $EUID == 0 ]] || { echo '需要管理员权限。' >&2; exit 1; }
 cd "$(dirname "$0")/.."
+# shellcheck source=deploy/downloads.sh
+source ./deploy/downloads.sh
 base=/home/walle
 state=/var/lib/walle-install
 manager=/usr/local/bin/walle
@@ -28,6 +30,14 @@ if [[ -f $state/ready && ${1:-} != channel ]]; then
   exec 9>&-
   exec "$manager" finish
 fi
+if [[ ${1:-} != channel ]]; then
+  walle_stage 0 '安装系统依赖 · 使用 VPS 自带的 apt 源'
+  apt_flags=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+  apt-get "${apt_flags[@]}" update
+  DEBIAN_FRONTEND=noninteractive apt-get "${apt_flags[@]}" install -y --no-install-recommends \
+    ca-certificates curl git xz-utils util-linux tar passwd
+  walle_stage 1 '准备独立用户和项目模板'
+fi
 if ! id walle >/dev/null 2>&1; then
   useradd --create-home --user-group --shell /bin/bash walle
 fi
@@ -49,7 +59,7 @@ if [[ ${1:-} == channel ]]; then
       trap 'systemctl start walle.service' EXIT
     fi
     # shellcheck disable=SC2016
-    tar --exclude='node_modules' -cf - deploy/channel-base.sha256 deploy/upgrade-channel.sh AGENTS.md roles/partner.md src walle.ts test/communication.test.ts communication |
+    tar --exclude='node_modules' -cf - deploy/channel-base.sha256 deploy/upgrade-channel.sh deploy/downloads.sh AGENTS.md roles/partner.md src walle.ts test/communication.test.ts communication |
       as_team bash -c '
         set -eu
         stage=$(mktemp -d)
@@ -69,7 +79,17 @@ else
       tar -xf - -C "$stage"
       mv -T "$stage" walle'
   fi
-  as_team /bin/bash "$base/walle/deploy/prepare.sh"
+  # A previous interrupted release may contain an older prepare.sh. Run this
+  # release's preparation code as walle without replacing the existing template.
+  # shellcheck disable=SC2016
+  tar -cf - deploy/prepare.sh deploy/downloads.sh | as_team bash -c '
+    set -eu
+    stage=$(mktemp -d)
+    trap "rm -rf -- $stage" EXIT
+    cd "$stage"
+    tar -xf -
+    bash deploy/prepare.sh'
+  walle_stage 6 '注册管理命令和 systemd 服务'
 fi
 install -D -m 755 deploy/walle "$manager"
 install -m 644 deploy/walle.service "$unit"
@@ -79,4 +99,5 @@ touch "$state/channel" "$state/ready"
 if (( restart )); then systemctl start walle.service; trap - EXIT; fi
 exec 9>&-
 if [[ ${1:-} == channel ]]; then exec "$manager" channel setup; fi
+walle_stage 7 '程序安装完成 · 接下来配置模型和长期目标'
 exec "$manager" finish

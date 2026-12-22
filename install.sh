@@ -1,8 +1,34 @@
 #!/usr/bin/env bash
-# Bootstrap from an SSH terminal. Read the entire function before making changes.
+# Everything up to the last line is parsed before installation starts.
 set -euo pipefail
 
+fetch_walle() {
+  local out=$1 url=https://codeload.github.com/moumoonl/walle/tar.gz/refs/heads/main
+  echo '正在下载 Walle 源码 · GitHub 压缩包'
+  mkdir "$out/repo"
+  if curl -4 --http1.1 --proto '=https' -fL --progress-bar --connect-timeout 8 --max-time 60 \
+      --retry 1 --retry-delay 2 --output "$out/source.tgz" "$url" &&
+      tar -xzf "$out/source.tgz" --strip-components=1 -C "$out/repo" &&
+      [[ -s $out/repo/deploy/install-vps.sh && -s $out/repo/deploy/downloads.sh ]]; then
+    return 0
+  fi
+
+  echo '压缩包不可用，切换到 GitHub Git 拉取，最长等待 90 秒。' >&2
+  if command -v git >/dev/null &&
+      GIT_TERMINAL_PROMPT=0 timeout 90 git -c http.version=HTTP/1.1 clone --progress --depth 1 \
+        --branch main https://github.com/moumoonl/walle.git "$out/git" &&
+      [[ -s $out/git/deploy/downloads.sh ]]; then
+    echo "部署版本 $(git -C "$out/git" rev-parse --short HEAD)"
+    mv "$out/repo" "$out/incomplete"
+    mv "$out/git" "$out/repo"
+    return 0
+  fi
+  echo '未取得源码。可以从本机通过 Tabby 上传 Walle 单文件安装包后运行，见 README。' >&2
+  return 1
+}
+
 install_walle() {
+  echo 'Walle · 正在检查 VPS 和已有安装'
   if [[ $(uname -s) != Linux || ! -d /run/systemd/system ]] || ! command -v apt-get >/dev/null; then
     echo '需要使用 systemd 的 Ubuntu 或 Debian VPS。' >&2
     return 1
@@ -20,7 +46,7 @@ install_walle() {
     command -v sudo >/dev/null || { echo '请使用 root 或有 sudo 权限的管理员账号。' >&2; return 1; }
     admin=(sudo)
   fi
-  local mode=${1:-install}
+  local mode=${1:-install} archive=${2:-}
   [[ $mode == install || $mode == channel ]] || { echo '仅支持 install 或 channel。'; return 1; }
   if [[ -x /usr/local/bin/walle && -f /var/lib/walle-install/ready ]]; then
     if [[ $mode == install ]]; then
@@ -35,18 +61,19 @@ install_walle() {
   elif [[ $mode == channel ]]; then
     echo '未检测到已完成的一键部署。请参考 README 手动接入。' >&2
     return 1
-  else
-    echo '将准备 Node.js 24、独立 walle 用户和工作目录，再引导配置 DeepSeek 与 systemd 服务。'
-    echo '只支持新安装，遇到已有的手工部署会停止。请勿把密钥写进命令行。'
-    "${admin[@]}" apt-get update
-    "${admin[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates curl git xz-utils util-linux tar passwd
   fi
   checkout=$(mktemp -d)
   trap 'rm -rf -- "$checkout"' EXIT
-  git clone --quiet --depth 1 --branch main https://github.com/moumoonl/walle.git "$checkout/repo"
-  echo "部署版本 $(git -C "$checkout/repo" rev-parse --short HEAD)"
+  if [[ -n $archive ]]; then
+    echo '使用安装包自带源码，跳过 GitHub 下载。'
+    mkdir "$checkout/repo"
+    tar -xzf "$archive" --strip-components=1 -C "$checkout/repo"
+  else
+    fetch_walle "$checkout"
+  fi
   "${admin[@]}" /bin/bash "$checkout/repo/deploy/install-vps.sh" "$mode"
 }
 
-install_walle "$@" </dev/tty
+if [[ -z ${BASH_SOURCE[0]:-} || ${BASH_SOURCE[0]:-} == "$0" ]]; then
+  install_walle "$@" </dev/tty
+fi
