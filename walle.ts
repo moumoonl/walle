@@ -29,6 +29,8 @@ const home = dirname(fileURLToPath(import.meta.url))
 const binding = join(home, '.notion-page')
 const files = [
   '.gitignore', 'LICENSE', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'ARCHITECTURE.md', 'RESOURCES.md', 'notion.md', 'memory/README.md',
+  'docs/cli.md', 'docs/manual-install.md', 'docs/operations.md', 'docs/feishu.md',
+  'docs/images/agents.png', 'docs/images/first-chat.png',
   'walle.ts', 'walle.test.ts', 'watchdog.ts', 'guard.mjs', 'roles/partner.md', 'roles/commander.md',
   'test/autonomy.test.ts', 'src/source.ts', 'src/contracts.ts', 'src/events.ts', 'src/programs.ts',
   'src/board.ts', 'src/store.ts', 'src/timing.ts', 'src/wake.ts', 'src/briefing.ts', 'src/memory.ts',
