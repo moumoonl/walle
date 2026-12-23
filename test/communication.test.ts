@@ -8,6 +8,7 @@ import { change } from '../src/board.ts'
 import { stagePublication, type Channel } from '../src/communication.ts'
 import { createRegistry } from '../src/resources/registry.ts'
 import { nativeInstructions } from '../src/role-tools.ts'
+import { principles } from '../survival/foundation.mjs'
 import { transact } from '../src/store.ts'
 import { workSweep } from '../src/work.ts'
 import { feishu, privateMessage } from '../communication/feishu.ts'
@@ -78,8 +79,10 @@ test('Pi 原生私聊闭环，独立终端答复留在本地，主动汇报投�
   const id = input('one', '有什么新进展')
   assert.equal(id, 1)
   const local = transact(root, page, b => change(b, ['feedback', '终端问题'], at)) as { id:number }
-  const motto = '生存是文明的第一需要。个体可以消亡，文明必须繁衍。'
-  for (const role of ['partner','commander','worker']) assert.equal(nativeInstructions(root, role).split(motto).length, 2)
+  for (const role of ['partner','commander','worker']) {
+    const prompt = nativeInstructions(root, role)
+    for (const motto of principles) assert.equal(prompt.split(motto).length, 2)
+  }
   const calls = [['reply',{card:1,text:'已确认'}], ['reply',{card:local.id,text:'终端答复'}],
     ['publish_report',{text:'有新进展',end_turn:true}]] as const
   let request = ''
@@ -92,7 +95,7 @@ test('Pi 原生私聊闭环，独立终端答复留在本地，主动汇报投�
     })
   const out = await workSweep({ root, page, start:false, resources:createRegistry({model}), now:()=>at })
   assert.equal(out.requests,1)
-  assert.equal(request.split(motto).length, 2)
+  for (const motto of principles) assert.equal(request.split(motto).length, 2)
   assert.ok(!request.includes(peer))
   assert.deepEqual(read().cards.map(c => c.stage), ['done','done'])
   assert.deepEqual((await drain()).slice(2), ['【伙伴答复 #1】\n已确认','【伙伴汇报】\n有新进展'])

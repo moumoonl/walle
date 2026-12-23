@@ -35,11 +35,19 @@ function create(root:string,...flags:string[]) {
   assert.equal(command.status,0,command.stderr)
 }
 
-test('两个原则对每个常驻、动态岗位生效，普通演化保留程序与岗位的修改空间',()=>{
+test('共同原则同步到母版文档，每个常驻和动态岗位只加载一次',()=>{
+  assert.ok(principles.includes('进化既包括获得新的能力，也包括摆脱不再需要的复杂性。'))
+  for (const name of ['AGENTS.md', 'README.md']) {
+    const text = readFileSync(join(code,name),'utf8')
+    for (const principle of principles) assert.equal(text.split(principle).length,2,name)
+  }
   for (const role of ['partner','commander','custom']) {
     const guide=roleGuide(code,role)
     for (const principle of principles) assert.equal(guide.split(principle).length,2)
   }
+})
+
+test('普通演化保留程序与岗位的修改空间，共用契约受保护',()=>{
   const b=emptyBoard()
   for (const path of ['AGENTS.md','src/store.ts','src/board.ts','walle.ts']) {
     assert.equal(editable(path),false)
@@ -54,6 +62,8 @@ test('可从母版生成独立开发副本，日常运行实例仅带运行清�
   const base=temp(t),live=join(base,'live'),dev=join(base,'dev')
   create(live)
   create(dev,'--development')
+  const intro = readFileSync(join(live,'README.md'),'utf8')
+  for (const principle of principles) assert.equal(intro.split(principle).length,2)
   for (const file of runtimeFiles) assert.ok(existsSync(join(live,file)),file)
   for (const name of ['test/foundation.test.ts','demo-agent.ts','docs/cli.md','examples/release-check/check.ts','install.sh','deploy/upgrade.mjs']) {
     assert.ok(existsSync(join(dev,name)),name)
