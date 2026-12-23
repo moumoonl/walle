@@ -28,7 +28,7 @@ fetch_walle() {
 }
 
 install_walle() {
-  echo 'Walle · 正在检查 VPS 和已有安装'
+  printf '\n  WALLE  /  正在检查 VPS 和已有安装\n  ────────────────────────────────────────\n\n'
   if [[ $(uname -s) != Linux || ! -d /run/systemd/system ]] || ! command -v apt-get >/dev/null; then
     echo '需要使用 systemd 的 Ubuntu 或 Debian VPS。' >&2
     return 1

@@ -1,3 +1,4 @@
+import { demoOutput } from './src/terminal.ts'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -62,24 +63,26 @@ export async function runDemo() {
 }
 
 if (import.meta.main) {
+  const output = demoOutput('资源调度演示')
   const { first, idle, card, ledger, activity, active } = await runDemo()
-  console.log(`Walle 离线演示 · 任务 #${card.id} · ${card.title}\n`)
-  for (const [i, a] of activity.entries()) console.log(`${i + 1}. ${a.role} · ${a.summary}`)
-  console.log('\n资源回执与用量')
+  output.log(`Walle 离线演示 · 任务 #${card.id} · ${card.title}\n`)
+  for (const [i, a] of activity.entries()) output.log(`${i + 1}. ${a.role} · ${a.summary}`)
+  output.log('\n资源回执与用量')
   for (const [i, r] of (card.receipts ?? []).entries()) {
     const entry = ledger.find(row => row.id === r.id)
     if (!entry || entry.status !== r.status || entry.code !== r.code) throw Error('回执与账本不一致。' + r.id)
     const outcome = r.status === 'ok' ? '成功，输出 ' + r.output
       : (r.status === 'denied' ? '被拒绝' : '失败') + '（' + r.code + '）'
-    console.log(`  ${r.resource}.${r.capability} · ${samples[i]} · ${outcome} · 消耗 ${entry.units} 单位`)
+    output.log(`  ${r.resource}.${r.capability} · ${samples[i]} · ${outcome} · 消耗 ${entry.units} 单位`)
   }
   const used = ledger.reduce((sum, row) => sum + row.units, 0)
-  console.log(`共申请 ${ledger.length} 次，累计消耗 ${used} 单位。\n`)
+  output.log(`共申请 ${ledger.length} 次，累计消耗 ${used} 单位。\n`)
   for (const n of card.notes) {
-    if (n.action === 'submit') console.log(n.by, '交付 ·', n.text)
-    if (n.action === 'approve') console.log(n.by, '验收 ·', n.text)
+    if (n.action === 'submit') output.log(n.by, '交付 ·', n.text)
+    if (n.action === 'approve') output.log(n.by, '验收 ·', n.text)
   }
-  console.log(`任务状态 ${card.stage} · 已提交 ${first.saved} 回合 · 在岗会话 ${active}`)
-  console.log(`再次巡检 · 模型请求 ${idle.requests} 次 · 待处理提醒 ${idle.pending} 条`)
+  output.log(`任务状态 ${card.stage} · 已提交 ${first.saved} 回合 · 在岗会话 ${active}`)
+  output.log(`再次巡检 · 模型请求 ${idle.requests} 次 · 待处理提醒 ${idle.pending} 条`)
   if (card.stage !== 'done' || active || idle.requests || idle.pending) process.exitCode = 1
+  output.flush()
 }

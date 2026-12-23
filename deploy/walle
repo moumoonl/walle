@@ -4,26 +4,24 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 if (( EUID != 0 )); then exec sudo /usr/local/bin/walle "$@"; fi
 base=/home/walle
 envfile=$base/walle.env
-cyan='' reset='' yellow=''
-if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
-  cyan=$'\033[1;36m'; yellow=$'\033[33m'; reset=$'\033[0m'
-fi
-confirm_action() {
-  local answer
-  printf '\n  %s[Y]%s %s    %s[N / 回车]%s %s\n' "$cyan" "$reset" "$1" "$cyan" "$reset" "$2"
-  read -r -p '  › 请选择  ' answer || return 1
-  [[ $answer == y || $answer == Y || $answer == 确认 ]]
-}
+# shellcheck source=deploy/terminal.sh
+source /usr/local/lib/walle/terminal.sh
+json=no
+if [[ ${1:-} == --json ]]; then json=yes; shift
+elif (( $# )) && [[ ${!#} == --json ]]; then json=yes; set -- "${@:1:$#-1}"; fi
 as_team() {
-  runuser -u walle -- env -i HOME="$base" PATH="$base/.local/bin:/usr/bin:/bin" LANG=C.UTF-8 NO_COLOR="${NO_COLOR:-}" TERM="${TERM:-dumb}" "$@" 9>&-
+  runuser -u walle -- env -i HOME="$base" PATH="$base/.local/bin:/usr/bin:/bin" LANG=C.UTF-8 WALLE_UNIT_STATE="${unit_state:-}" NO_COLOR="${NO_COLOR:-}" TERM="${TERM:-dumb}" "$@" 9>&-
 }
 cli() {
-  as_team "$base/.local/bin/node" --env-file="$envfile" "$base/team/walle.ts" "$@"
+  if [[ $json == yes ]]; then set -- --json "$@"; fi
+  set -- "$base/team/walle.ts" "$@"
+  if [[ -f $envfile ]]; then set -- --env-file="$envfile" "$@"; fi
+  as_team "$base/.local/bin/node" "$@"
 }
 running() { systemctl is-active --quiet walle.service; }
 lock_config() {
   exec 9>/run/walle-install.lock
-  flock -n 9 || { echo '另一窗口正在安装或配置。' >&2; exit 1; }
+  flock -n 9 || { ui_error '另一窗口正在安装或配置。请结束该操作后重试。'; }
 }
 configure() {
   local code=0
@@ -36,15 +34,36 @@ configure() {
   esac
 }
 status() {
-  printf '服务状态 '
-  systemctl is-active walle.service || true
-  if [[ -f $envfile ]]; then cli setup --check; else echo '请先运行 walle config 配置模型。'; fi
+  local unit_state
+  unit_state=$(systemctl is-active walle.service || true)
+  if [[ $json == yes || -t 1 ]]; then cli status
+  else
+    printf '服务状态 %s\n' "$unit_state"
+    if [[ -f $envfile ]]; then cli setup --check; else echo '请先运行 walle config 配置模型。'; fi
+  fi
+}
+service_logs() {
+  if [[ $json == yes ]]; then
+    journalctl -u "$1" -n "$2" --no-pager -o json -q |
+      awk 'BEGIN {printf "["} NF {printf "%s%s", sep, $0; sep=","} END {print "]"}'
+  else
+    if [[ -t 1 ]]; then
+      ui_heading "$3 · UTC+8"
+      journalctl -u "$1" -n "$2" --no-pager -o json -q |
+        as_team "$base/.local/bin/node" "$base/team/src/terminal.ts" journal ||
+        journalctl -u "$1" -n "$2" --no-pager -o short-iso
+    else journalctl -u "$1" -n "$2" --no-pager; fi
+  fi
+}
+done_message() {
+  if [[ $json == yes ]]; then printf '{"ok":true,"message":"%s"}\n' "$1"; else ui_ok "$1"; fi
 }
 channel_cli() {
+  if [[ $json == yes ]]; then set -- "$@" --json; fi
   as_team "$base/.local/bin/node" --env-file="$base/feishu.env" "$base/team/communication/main.ts" "$@"
 }
 channel() {
-  local unit=walle-channel.service
+  local unit=walle-channel.service unit_state
   case ${1:-status} in
     setup)
       as_team /bin/bash "$base/team/communication/configure.sh"
@@ -54,25 +73,30 @@ channel() {
       echo '请在机器人私聊中完成绑定。口令过期可用 walle channel pair 重新生成。'
       channel_cli pair ;;
     status)
-      systemctl is-active "$unit" || true
-      if [[ -f $base/feishu.env ]]; then channel_cli status; else echo '未配置。运行 walle channel setup。'; fi ;;
-    logs) journalctl -u "$unit" -n 30 --no-pager ;;
+      unit_state=$(systemctl is-active "$unit" || true)
+      if [[ -f $base/feishu.env ]]; then
+        if [[ $json == no && ! -t 1 ]]; then echo "$unit_state"; fi
+        channel_cli status
+      elif [[ $json == yes ]]; then printf '{"service":"%s","configured":false}\n' "$unit_state"
+      else ui_heading '飞书私聊'; printf '  │  服务  %s\n  │  尚未配置，请运行 walle channel setup。\n' "$unit_state"; fi ;;
+    logs) service_logs "$unit" 30 '飞书日志 · 最近 30 条' ;;
     pair|test)
-      systemctl is-active --quiet "$unit" || { echo '请先运行 walle channel setup 或 walle channel start。'; return 1; }
+      systemctl is-active --quiet "$unit" || { ui_error '请先运行 walle channel setup 或 walle channel start。'; }
       channel_cli "$1" ;;
     unpair)
       echo '  解绑会清空待发送消息。已交给平台的消息无法撤回。'
-      if confirm_action '解绑飞书' '保留绑定'; then
+      if ui_confirm '解绑飞书' '保留绑定'; then
         systemctl disable --now "$unit"
         as_team "$base/.local/bin/node" "$base/team/communication/main.ts" unpair
       fi ;;
-    start) systemctl enable --now "$unit" ;;
-    stop) systemctl disable --now "$unit" ;;
-    *) echo 'walle channel setup | status | pair | test | logs | stop | start | unpair'; return 1 ;;
+    start) systemctl enable --now "$unit"; done_message '飞书服务已启动并开启自启。' ;;
+    stop) systemctl disable --now "$unit"; done_message '飞书服务已停止并关闭自启。' ;;
+    *) ui_error 'walle channel setup | status | pair | test | logs | stop | start | unpair' ;;
   esac
 }
 help_text() {
-  printf '\n  %sWALLE%s  /  常用命令\n' "$cyan" "$reset"
+  ui_heading '常用命令'
+  echo '  查询可加 --json 输出完整数据，例如 walle board --json。'
   printf '\n  %s开始使用%s\n' "$cyan" "$reset"
   echo '  walle config         配置 DeepSeek 密钥'
   echo '  walle chat           首次约定目标，之后直接和伙伴对话'
@@ -96,22 +120,27 @@ help_text() {
   echo '  walle pause / resume 暂停 / 恢复工作'
   echo '  walle channel status 飞书连接状态'
   echo '  walle channel logs   飞书日志'
+  echo '  walle channel        pair 配对 · test 测试 · unpair 解绑 · start / stop 启停'
+  echo '  walle feedback 内容  向伙伴提交反馈'
+  echo '  walle wake partner   唤醒伙伴'
+  echo '  walle retry-work 岗位  重试失败的工作'
 }
 require_config() {
-  [[ -f $envfile ]] || { echo '请先运行 walle config 配置模型。' >&2; exit 1; }
+  [[ -f $envfile ]] || { ui_error '请先运行 walle config 配置模型。'; }
 }
 verify_service() {
   sleep 2
   if ! running; then
+    if [[ $json == yes ]]; then ui_error '服务启动失败。请用 walle logs 查看日志。'; fi
     echo '服务启动失败，以下是最近日志。可用 walle logs 查看更多。' >&2
     journalctl -u walle.service -n 15 --no-pager >&2
     exit 1
   fi
-  echo 'Walle 正在后台运行。可用 walle status 查看用量，walle agents 查看岗位。'
+  done_message 'Walle 正在后台运行。可用 walle status 查看用量，walle agents 查看岗位。'
 }
 open_chat() {
   require_config
-  local direction
+  local direction unit_state
   lock_config
   direction=$(cli direction)
   if [[ $direction == null ]]; then
@@ -123,7 +152,7 @@ open_chat() {
     cli setup --launch
     printf '\n  %s后台会向模型发送工作上下文，可能持续计费。%s\n' "$yellow" "$reset"
     echo '  退出对话后仍会工作。运行 walle stop 可停止本次运行。'
-    if ! confirm_action '启动并开机自启' '暂不启动'; then
+    if ! ui_confirm '启动并开机自启' '暂不启动'; then
       echo '  约定已保存，后台未启动。下次运行 walle chat 继续。'
       return
     fi
@@ -131,8 +160,16 @@ open_chat() {
     verify_service
   fi
   exec 9>&-
+  unit_state=$(systemctl is-active walle.service || true)
   cli chat
 }
+if [[ $json == yes ]]; then
+  case ${1:-help} in
+    config|chat|limits|finish) ui_error '交互操作不支持 --json，请使用 walle status --json 查看设置。' ;;
+    channel) case ${2:-status} in setup|unpair) ui_error '飞书交互配置不支持 --json。' ;; esac ;;
+    help|-h|--help) printf '%s\n' '{"commands":["status","board","agents","reports","direction","balance","usage","resources","ledger","learning","logs","channel","start","stop","pause","resume","feedback","wake","retry-work","setup","limits","chat","config"]}'; exit 0 ;;
+  esac
+fi
 case ${1:-help} in
   finish) status; help_text ;;
   channel)
@@ -144,13 +181,13 @@ case ${1:-help} in
     if running; then systemctl restart walle.service; verify_service; fi
     echo '运行 walle chat 与伙伴讨论目标。可选用 walle channel setup 接入飞书。' ;;
   status) status ;;
-  logs) journalctl -u walle.service -n 50 --no-pager ;;
-  stop) lock_config; systemctl stop walle.service ;;
+  logs) service_logs walle.service 50 '工作日志 · 最近 50 条' ;;
+  stop) lock_config; systemctl stop walle.service; done_message '已停止本次运行，开机自启设置未改变。' ;;
   start)
     lock_config
     require_config
     direction=$(cli direction)
-    [[ $direction != null ]] || { echo '请先运行 walle chat 约定目标。'; exit 1; }
+    [[ $direction != null ]] || { ui_error '请先运行 walle chat 约定目标。'; }
     systemctl start walle.service
     verify_service ;;
   chat) open_chat ;;
@@ -158,5 +195,5 @@ case ${1:-help} in
     require_config
     cli "$@" ;;
   help|-h|--help) help_text ;;
-  *) help_text; exit 1 ;;
+  *) ui_error '未知命令，请使用 walle help 查看用法。' ;;
 esac

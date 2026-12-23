@@ -1,3 +1,4 @@
+import { demoOutput } from './src/terminal.ts'
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -122,12 +123,14 @@ export async function runLearningDemo() {
 }
 
 if (import.meta.main) {
+  const output = demoOutput('组织学习演示')
   const { board, first, second } = await runLearningDemo()
-  console.log('Walle 离线学习演示 · 脚本模拟岗位决定，读取本地模拟器回执')
+  output.log('Walle 离线学习演示 · 脚本模拟岗位决定，读取本地模拟器回执')
   for (const [index, row] of board.activity!.entries()) {
-    if (index === first) console.log('\n模拟时钟推进至指挥官安排的复核时间 ' + reviewAt)
-    console.log(`${index + 1}. ${row.role} · ${row.summary}`)
+    if (index === first) output.log('\n模拟时钟推进至指挥官安排的复核时间 ' + reviewAt)
+    output.log(`${index + 1}. ${row.role} · ${row.summary}`)
   }
-  console.log(`\n共提交 ${first + second} 回合，复核前和结束后巡检均无额外模型调用。`)
-  console.log(board.activity!.at(-1)!.report)
+  output.log(`\n共提交 ${first + second} 回合，复核前和结束后巡检均无额外模型调用。`)
+  output.log(board.activity!.at(-1)!.report)
+  output.flush()
 }

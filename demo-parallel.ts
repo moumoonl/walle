@@ -1,3 +1,4 @@
+import { demoOutput } from './src/terminal.ts'
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -139,12 +140,14 @@ export async function runParallelDemo() {
 }
 
 if (import.meta.main) {
+  const output = demoOutput('并行协作演示')
   const { board, idle } = await runParallelDemo()
-  console.log('Walle · Pi 并行工作演示 · 脚本模型与离线工具')
-  console.log('人 · ' + request)
+  output.log('Walle · Pi 并行工作演示 · 脚本模型与离线工具')
+  output.log('人 · ' + request)
   for (const row of board.activity!) {
-    if (row.role === 'partner' && row.report?.includes('等待工具回执')) console.log('人 · ' + question)
-    console.log(row.role + ' · ' + row.summary)
+    if (row.role === 'partner' && row.report?.includes('等待工具回执')) output.log('人 · ' + question)
+    output.log(row.role + ' · ' + row.summary)
   }
-  console.log(`再次巡检请求 ${idle.requests} 次，待处理提醒 ${idle.pending} 条。`)
+  output.log(`再次巡检请求 ${idle.requests} 次，待处理提醒 ${idle.pending} 条。`)
+  output.flush()
 }

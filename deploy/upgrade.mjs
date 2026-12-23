@@ -16,7 +16,8 @@ for (const line of readFileSync(join(release, 'deploy/upgrade-base.sha256'), 'ut
   const source = join(release, name)
   const next = digest(source)
   for (const dir of ['walle', 'team']) {
-    if (dir === 'team' && name.startsWith('deploy/') && name !== 'deploy/downloads.sh') continue
+    if (dir === 'team' && (name === 'install.sh' ||
+        (name.startsWith('deploy/') && !['deploy/downloads.sh', 'deploy/terminal.sh'].includes(name)))) continue
     const file = join(home, dir, name)
     for (let folder = dirname(file); folder !== home; folder = dirname(folder)) {
       const entry = stat(folder)

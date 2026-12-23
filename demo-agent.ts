@@ -1,3 +1,4 @@
+import { demoOutput } from './src/terminal.ts'
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -124,11 +125,13 @@ export async function runAgentDemo() {
 }
 
 if (import.meta.main) {
+  const output = demoOutput('Pi 岗位协作演示')
   const { board, calls, receipt, idle } = await runAgentDemo()
-  console.log('Walle · Pi 内核 · 脚本模型 · 真实离线外部程序')
-  console.log('人的委托 · ' + request)
-  for (const [i, row] of board.activity!.entries()) console.log(`${i + 1}. ${row.role} · ${row.summary}`)
-  console.log('程序回执 · ' + receipt.id + ' · 输出 ' + receipt.output)
-  console.log('伙伴汇报 · ' + board.activity!.at(-1)!.report)
-  console.log(`Pi 模型请求 ${calls.length} 次，再次巡检请求 ${idle.requests} 次，待处理提醒 ${idle.pending} 条。`)
+  output.log('Walle · Pi 内核 · 脚本模型 · 真实离线外部程序')
+  output.log('人的委托 · ' + request)
+  for (const [i, row] of board.activity!.entries()) output.log(`${i + 1}. ${row.role} · ${row.summary}`)
+  output.log('程序回执 · ' + receipt.id + ' · 输出 ' + receipt.output)
+  output.log('伙伴汇报 · ' + board.activity!.at(-1)!.report)
+  output.log(`Pi 模型请求 ${calls.length} 次，再次巡检请求 ${idle.requests} 次，待处理提醒 ${idle.pending} 条。`)
+  output.flush()
 }

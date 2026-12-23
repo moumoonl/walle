@@ -5,6 +5,11 @@
 walle_stage() {
   local done=$1 bar='##############' blank='--------------' label
   if (( done < 7 )); then label="$((done+1))/7"; else label='完成'; fi
+  if [[ -t 2 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
+    printf '\n  \033[1;36mWALLE  /  %s\033[0m  %s\n  \033[36m%s\033[90m%s\033[0m  %3d%%\n' \
+      "$label" "$2" "${bar:0:done*2}" "${blank:done*2}" "$((done*100/7))" >&2
+    return
+  fi
   printf '\n[%s%s] %3d%%  %s  %s\n' "${bar:0:done*2}" "${blank:done*2}" "$((done*100/7))" "$label" "$2" >&2
 }
 

@@ -20,11 +20,9 @@ if [[ -e $file ]]; then
     esac
   done <"$file"
 fi
-cyan='' reset=''
-if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
-  cyan=$'\033[1;36m'; reset=$'\033[0m'
-fi
-printf '\n  %sWALLE%s  /  模型配置\n  ────────────────────────────────────────\n\n' "$cyan" "$reset"
+# shellcheck source=deploy/terminal.sh
+source "$(dirname "$0")/terminal.sh"
+ui_heading '模型配置'
 echo '  │  DeepSeek API Key'
 echo '  │  输入时不回显。新密钥只用于核对模型列表，不发起推理。'
 if [[ -n $key ]]; then echo '  │  直接回车沿用当前密钥。'; fi
@@ -48,10 +46,9 @@ if [[ -n $calls || -n $workers ]]; then
   printf '\n  %s旧版限制%s\n' "$cyan" "$reset"
   printf '  │  每日请求次数  %s\n  │  动态岗位并发  %s\n' "${calls:-未设}" "${workers:-未设}"
   echo '  移除后由指挥官安排投入，可能用完余额。其他上限会保留。'
-  printf '\n  %s[Y]%s 移除旧限制    %s[N / 回车]%s 保留\n' "$cyan" "$reset" "$cyan" "$reset"
-  read -r -p '  › 请选择  ' confirm || exit 2
-  [[ $confirm != /quit ]] || exit 2
-  if [[ $confirm == y || $confirm == Y || $confirm == 确认 ]]; then drop_limits=yes; fi
+  ui_choice '移除旧限制' '保留' || exit 2
+  [[ $REPLY != /quit ]] || exit 2
+  if [[ $REPLY == y || $REPLY == Y || $REPLY == 确认 ]]; then drop_limits=yes; fi
 fi
 tmp=$(mktemp "$HOME/.walle-env.XXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
@@ -68,13 +65,12 @@ printf 'WALLE_CHAT_KEY=%s\n' "$key" >> "$tmp"
 unset key candidate answer
 node --env-file="$tmp" walle.ts setup --check >/dev/null
 if [[ -f $file ]] && cmp -s "$file" "$tmp"; then
-  echo '配置未变化。'
+  ui_ok '配置未变化。'
   exit 3
 fi
 if [[ -f $file ]]; then
-  printf '\n  保存会重启正在运行的服务。\n  %s[Y]%s 保存    %s[N / 回车]%s 取消\n' "$cyan" "$reset" "$cyan" "$reset"
-  read -r -p '  › 请选择  ' confirm || exit 2
-  [[ $confirm == y || $confirm == Y || $confirm == 确认 ]] || exit 2
+  echo '  保存会重启正在运行的服务。'
+  ui_confirm '保存' '取消' || exit 2
 fi
 mv -f "$tmp" "$file"
-echo '配置已保存。'
+ui_ok '配置已保存。'

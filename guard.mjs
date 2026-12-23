@@ -9,7 +9,9 @@ import { once } from 'node:events'
 const root = import.meta.dirname
 const vault = join(root, '.walle', 'rescue')
 const pointer = join(vault, 'current')
-const args = process.argv.slice(2)
+const args = process.argv.slice(2).filter(arg => arg !== '--json')
+const json = process.argv.includes('--json')
+if (json) process.env.WALLE_GUARD_JSON = '1'
 const file = (base, name) => pathToFileURL(join(base,name)).href
 
 const active = join(vault,'active')
@@ -149,7 +151,8 @@ async function launch(base, fallback) {
 
 if (args.length===1 && args[0]==='checkpoint') {
   checkpoint()
-  console.log('已保存能加载的恢复版本。')
+  console.log(json ? JSON.stringify({ checkpoint: true }) :
+    (process.stdout.isTTY ? '\n  WALLE  /  故障恢复\n\n  ✓  ' : '') + '已保存能加载的恢复版本。')
 } else {
   if (args.some(x=>!['--once','--work','--model'].includes(x)) ||
       (args.includes('--work') && args.includes('--model'))) throw Error('用法为 node guard.mjs checkpoint 或 [--once] [--work | --model]')

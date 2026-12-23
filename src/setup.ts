@@ -9,7 +9,8 @@ import { catalog, invokeModel, reserveModel } from './resources/gateway.ts'
 import { createRegistry, type Registry } from './resources/registry.ts'
 import { transact } from './store.ts'
 import { nextDaily } from './timing.ts'
-import { accent, block, bold, clean, heading, interactive, key, muted, prompt, success, warn, wizardScreen } from './terminal.ts'
+import { accent, block, bold, clean, heading, interactive, key, muted, prompt, section, selectLine, success, visual, warn, wizardScreen } from './terminal.ts'
+import { metering } from './views.ts'
 import { schedule } from './wake.ts'
 
 type Direction = Required<Omit<NonNullable<Board['direction']>, 'at'>>
@@ -66,43 +67,59 @@ function budgetSummary({ model, parallelism }: ReturnType<typeof catalog>) {
   ].join('\n')
 }
 
-function usagePanel(summary: ReturnType<typeof catalog>) {
-  const { model, parallelism } = summary
-  const { tokens, input, output, costMicros } = model.meter
+export function systemStatus(root: string, page: string, json = false) {
+  const b = snapshot(root, page)
+  const reg = createRegistry({ root, env: process.env })
+  const info = catalog(reg, b, Date.now(), 'partner')
+  const service = process.env.WALLE_UNIT_STATE || null
+  const status = {
+    service, root, paused: b.paused, stopped: !!b.stopped,
+    goal: b.direction?.goal ?? null, reporting: settings(b).clock,
+    tasks: b.cards.length, pending: b.inbox.length, alarms: b.alarms.length,
+    pi: existsSync(join(root, 'node_modules/@earendil-works/pi-agent-core/package.json')),
+    configured: info.model.status === 'ready', keySet: !!process.env.WALLE_CHAT_KEY?.trim(), selfEdit: process.env.WALLE_SELF_EDIT === '1',
+    resources: info,
+  }
+  if (json) return JSON.stringify(status)
+  const unit = service === 'active' ? success('运行中') : service === 'inactive' ? '未运行' : service ? clean(service) : '未查询服务'
   return [
-    '今日用量  ' + tokens + ' Token  ·  输入 ' + input + '  ·  输出 ' + output + '（UTC+8）',
-    ...(costMicros === undefined ? [] : ['已计价    ' + costMicros / 1_000_000]),
-    '模型请求  ' + (model.dailyLimit === null ? '今日 ' + model.used + ' 次' : '今日剩余 ' + model.remaining + '/' + model.dailyLimit),
-    '动态岗位  工作中 ' + parallelism.active.length + '  ·  调度上限 ' + parallelism.limit + '  ·  并发上限 ' + parallelism.max,
-    funding(summary, String(model.tokenTarget ?? 'off')),
+    heading('运行概览'),
+    block('后台  ' + unit + '  ·  组织  ' + (b.stopped ? '已停止' : b.paused ? '已暂停' : '未暂停') +
+      '\n目标  ' + (status.goal ? clean(status.goal) : '待约定，运行 walle chat 开始') +
+      '\n任务  ' + status.tasks + ' 张卡片  ·  ' + status.pending + ' 条提醒  ·  ' + status.alarms + ' 个计划' +
+      '\n报备  ' + describe(status.reporting)),
+    section('资源与并发 · UTC+8', metering(info)),
+    section('本地环境', [
+      '目录  ' + clean(root),
+      '内核  ' + (status.pi ? 'Pi 已安装' : '未找到 Pi，请检查依赖'),
+      '模型  ' + (status.configured ? '已配置，未验证鉴权或工具调用' : '待配置') + '  ·  密钥' + (status.keySet ? '已设置' : '未设置'),
+      '源码  ' + (status.selfEdit ? warn('允许修改，请核对隔离与备份') : '自主修改关闭'),
+      '工具  ' + (info.tools.map(t => clean(t.id) + (t.status === 'ready' ? '' : '（未就绪）')).join('、') || '暂无'),
+    ].join('\n')),
+    '  ' + muted('walle agents 查看岗位  ·  walle resources 查看授权  ·  walle balance 联网刷新'),
   ].join('\n')
 }
 
 function readiness(root: string, b: Board, reg: Registry) {
   const summary = catalog(reg, b, Date.now(), 'partner')
   const { model, tools, warnings } = summary
-  const section = (title: string) => interactive() ? ['\n  ' + accent(title)] : []
   const toolStatus = tools.map(t => t.id + (t.external ? ' 外部' : ' 模拟') +
     (t.status === 'ready' ? ' 今日剩余 ' + t.remaining : ' 配置不完整'))
   return [
-    ...(interactive() ? [heading('运行检查')] : []),
     '工作目录 ' + clean(root),
     b.direction ? '已记录方向，可用 direction 查看' : '尚未设定长期目标，请先进入 chat',
     ...(b.paused ? [b.stopped ? '组织已停止' : '组织已暂停，提醒等待恢复后处理'] : []),
     '引导设置的报备计划 ' + describe(settings(b).clock),
-    ...section('环境与模型'),
     existsSync(join(root, 'node_modules/@earendil-works/pi-agent-core/package.json'))
       ? '已找到本地 Pi 依赖' : '未找到本地 Pi 依赖，自动工作前请执行 npm ci --ignore-scripts',
     model.status === 'ready' ? '已配置模型地址与名称，未验证鉴权或工具调用' : '模型未配置或地址无效，请检查 WALLE_CHAT_URL 和 WALLE_CHAT_MODEL',
     process.env.WALLE_CHAT_KEY?.trim() ? '已设置 WALLE_CHAT_KEY' : '未设置 WALLE_CHAT_KEY，如接口要求鉴权请通过环境变量提供',
     process.env.WALLE_SELF_EDIT === '1' ? 'guard 工作模式将允许改动宿主代码，请先确认环境隔离与备份' : '宿主源码自修改关闭',
-    ...section('用量与账户'),
-    interactive() ? usagePanel(summary) : budgetSummary(summary),
+    budgetSummary(summary),
     ...(model.account ? [balanceText(model.account)] : []),
-    ...(interactive() ? [] : ['宿主每日 Token 硬上限 ' + (model.dailyTokens ?? '未设置') + '，每日费用上限 ' +
-      (model.dailyMicros === undefined ? '未设置' : model.dailyMicros / 1_000_000 + '（按配置的货币计价）')]),
-    ...warnings.map(message => interactive() ? warn('! ' + message) : message),
-    ...section('工具'),
+    '宿主每日 Token 硬上限 ' + (model.dailyTokens ?? '未设置') + '，每日费用上限 ' +
+      (model.dailyMicros === undefined ? '未设置' : model.dailyMicros / 1_000_000 + '（按配置的货币计价）'),
+    ...warnings,
     '已登记工具（授权另计） ' + (toolStatus.join('、') || '无'),
     '以上是当前终端配置。填写资源或边界不会接入工具、改变权限或设置账单限额。',
   ].join('\n')
@@ -178,6 +195,7 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
   if (!existsSync(join(root, 'memory/organization/consensus.md'))) {
     throw Error('未找到组织记忆。请先执行 node walle.ts new ../my-team，再进入新目录。')
   }
+  if (mode === '--check' && visual()) return systemStatus(root, page)
   const b = snapshot(root, page)
   const reg = createRegistry({ root, env: process.env })
   if (mode === '--check') return readiness(root, b, reg)
@@ -271,11 +289,18 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
       if (note) pageLines.push('', block(note))
       screen.show(pageLines.join('\n') + (step ? '\n' : ''))
       note = ''
-      if (!input.closed && interactive()) {
-        rl.setPrompt(prompt(step ? step.id === 'clock' ? '选择或输入时间' : '你的回答' : '请选择'))
-        rl.prompt()
+      let line: IteratorResult<string>
+      if (!input.closed && interactive() && (!step || step.id === 'clock')) {
+        const choices: [string, string][] = step ? [['','沿用'], ['0','关闭'], ['1','09:00'], ['2','18:30']] :
+          [['','不保存'], ['y','保存'], ...steps.map<[string, string]>((s, i) => [String(i + 1), '修改' + s.title])]
+        line = await selectLine(rl, lines, step ? '← → 选择或输入时间' : '← → 选择或输入选项', choices)
+      } else {
+        if (!input.closed && interactive()) {
+          rl.setPrompt(prompt('你的回答'))
+          rl.prompt()
+        }
+        line = await lines.next()
       }
-      const line = await lines.next()
       if (line.done) {
         if (interactive()) console.log()
         return cancelled
@@ -290,8 +315,7 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
       }
       if (answer === '/status') {
         const current = catalog(reg, snapshot(root, page), Date.now(), 'partner')
-        note = ['当前用量 · 本地记录', usagePanel(current), ...(current.model.account ? [balanceText(current.model.account)] : []),
-          ...current.warnings.map(warn)].join('\n')
+        note = '当前用量 · 本地记录\n' + metering(current)
         continue
       }
       if (!step) {

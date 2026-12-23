@@ -3,7 +3,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { accent, block, bold, clean, heading, key, muted, prompt, warn } from './src/terminal.ts'
+import { accent, block, bold, clean, heading, key, muted, problem, prompt, visual, warn } from './src/terminal.ts'
+import { display, showAgents, showBalance } from './src/views.ts'
 import { organizationView } from './src/contracts.ts'
 import { emptyBoard, roleOf, sessionRole } from './src/board.ts'
 import type { Board, Role } from './src/board.ts'
@@ -13,7 +14,7 @@ import { checkManualHistory, learningRevision, learningView, prepareLearning, re
 import { tuples } from './src/decision.ts'
 import { visibleNotes } from './src/notes.ts'
 import { transact } from './src/store.ts'
-import { containsCredential, firstVisit, interactive, setup, terminalInput } from './src/setup.ts'
+import { containsCredential, firstVisit, interactive, setup, systemStatus, terminalInput } from './src/setup.ts'
 import { balanceText, balanceView, refreshBalance, waitingForFunds } from './src/resources/balance.ts'
 import { canRequest, catalog } from './src/resources/gateway.ts'
 import { contextUsage } from './src/context-usage.ts'
@@ -32,8 +33,8 @@ const files = [
   'test/autonomy.test.ts', 'src/source.ts', 'src/contracts.ts', 'src/events.ts', 'src/programs.ts',
   'src/board.ts', 'src/store.ts', 'src/timing.ts', 'src/wake.ts', 'src/briefing.ts', 'src/memory.ts',
   'src/communication.ts', 'communication/gateway.ts', 'communication/feishu.ts', 'communication/main.ts',
-  'communication/package.json', 'communication/package-lock.json', 'communication/configure.sh', 'deploy/downloads.sh', 'test/communication.test.ts',
-  'src/setup.ts', 'src/terminal.ts', 'test/setup.test.ts',
+  'communication/package.json', 'communication/package-lock.json', 'communication/configure.sh', 'deploy/downloads.sh', 'deploy/terminal.sh', 'test/communication.test.ts',
+  'src/setup.ts', 'src/terminal.ts', 'src/views.ts', 'test/setup.test.ts', 'test/terminal.test.ts',
   'src/learning.ts', 'src/notes.ts', 'demo-learning.ts',
   'src/information.ts', 'src/context-usage.ts', 'test/information.test.ts',
   'package.json', 'package-lock.json', 'src/pi.ts', 'src/role-tools.ts', 'src/native-work.ts', 'src/scripted-pi.ts', 'adapters/program.ts', 'src/resources/dispatch.ts',
@@ -57,6 +58,7 @@ const files = [
 ]
 const read = (name: string) => readFileSync(join(home, name), 'utf8').trim()
 const help = [
+  'node walle.ts status      运行概览与资源状态。查询命令可加 --json，保留结构化输出。',
   'node walle.ts             首次在终端引导设置，之后进入伙伴接手说明',
   'node walle.ts brief 岗位ID   读取席位说明和短期工作',
   'node walle.ts new 新目录 [--no-setup]    创建独立组织，在终端主动询问长期方向',
@@ -164,11 +166,12 @@ async function chat() {
   const input = terminalInput()
   const { rl, lines } = input
   const page = boundPage()
-  const commands = new Set(['/direction', '/resources', '/reports', '/agents', '/usage', '/balance', '/status'])
+  const commands = new Set(['/direction', '/resources', '/reports', '/agents', '/usage', '/balance', '/status', '/board', '/ledger', '/learning'])
   const hints = [
     heading('对话命令'),
     block([
       accent('工作') + '   /direction 查看约定    /agents 岗位    /reports 报告',
+      accent('记录') + '   /board 共享看板        /ledger 账本    /learning 经验与制度',
       accent('用量') + '   /status 运行检查       /usage 明细     /resources 资源',
       accent('账户') + '   /balance 联网刷新余额',
       accent('设置') + '   /setup 修改约定        /limits 预算与并发',
@@ -199,9 +202,15 @@ async function chat() {
       if (text === '/limits' || text === '/setup') {
         console.log(await setup(home, page, text === '/limits' ? '--limits' : undefined, input))
       } else if (text.startsWith('/')) {
-        if (text === '/status') console.log(await setup(home, page, '--check'))
-        else if (commands.has(text)) console.log(clean(String(await run([text.slice(1)]))))
-        else console.log(hints)
+        const query = text.split(/\s+/)
+        if (commands.has(query[0]) && (query.length === 1 || (query.length === 2 && query[1] === '--json'))) {
+          try {
+            const output = await execute([query[0].slice(1)], query.length === 2)
+            console.log(visual() ? output : clean(output))
+          } catch (error) {
+            console.log(problem(error instanceof Error ? error.message : '查询失败', '输入 /help 查看命令，仍可继续对话。'))
+          }
+        } else console.log(hints)
       } else if (containsCredential(text)) {
         console.log(warn('  ! 疑似包含密钥，本条未发送。'))
       } else {
@@ -221,12 +230,16 @@ async function chat() {
   return '已退出对话，后台工作不受影响。'
 }
 
-async function run(args: string[]) {
+async function run(args: string[], json: boolean, human: boolean) {
   const [action = 'start', arg, ...extra] = args
   if (['start', 'brief', 'bind', 'check'].includes(action) &&
     (extra.length || (arg !== undefined && !['bind', 'brief'].includes(action) &&
       !(action === 'check' && arg === 'local')))) throw Error(help)
-  if (action === '--help' || action === '-h') return help
+  if (action === '--help' || action === '-h' || action === 'help') return help
+  if (action === 'status' && args.length === 1) return systemStatus(home, boundPage(), json)
+  if (json && (['chat', 'limits'].includes(action) || (action === 'setup' && arg !== '--check'))) {
+    throw Error('交互向导不支持 --json。可用 status --json 查看当前设置。')
+  }
   if (action === 'new') {
     if (!arg || arg === '--no-setup' || extra.length > 1 || (extra.length && extra[0] !== '--no-setup')) throw Error(help)
     const dest = resolve(arg)
@@ -242,7 +255,7 @@ async function run(args: string[]) {
     }
     initMemory(dest, empty)
     console.log('新模板和空白 memory/ 已创建。' + dest)
-    const result = extra.length || !interactive()
+    const result = extra.length || !interactive() || json
       ? '可在新目录运行 node walle.ts setup 约定长期目标。'
       : await setup(dest, boundPage(dest))
     return result + '\n请先进入新目录 ' + dest + '，执行 npm ci --ignore-scripts。后续命令都在该目录运行。'
@@ -250,10 +263,11 @@ async function run(args: string[]) {
   if (action === 'limits' && args.length === 1) return setup(home, boundPage(), '--limits')
   if (action === 'setup') {
     if (extra.length || (arg !== undefined && !['--check','--quick','--first','--launch'].includes(arg))) throw Error(help)
+    if (json) return systemStatus(home, boundPage(), true)
     return setup(home, boundPage(), arg)
   }
   if (action === 'chat' && args.length === 1) return chat()
-  if (action === 'start' && interactive() && firstVisit(home, boundPage())) return setup(home, boundPage())
+  if (action === 'start' && !json && interactive() && firstVisit(home, boundPage())) return setup(home, boundPage())
   const current = existsSync(binding) ? pageUrl(read('.notion-page')) : undefined
   if (action === 'bind' && arg) {
     const url = pageUrl(arg)
@@ -282,10 +296,12 @@ async function run(args: string[]) {
   if (action !== 'start' && action !== 'brief') {
     if (action === 'balance' && args.length === 1) {
       const { balance } = createRegistry({ root: home, env: process.env })
-      if (!balance) return balanceText(undefined)
+      if (!balance) return json ? 'null' : human ? showBalance(undefined) : balanceText(undefined)
       const page = boundPage()
       await refreshBalance(home, page, balance, { manual: true })
       const view = transact(home, page, b => balanceView(b, balance, Date.now(), true))
+      if (json) return publicJSON(view ?? null)
+      if (human) return showBalance(view)
       return [balanceText(view),
         '按 UTC+8 记录专用账户余额减少量，赠金到期可能计入。Token 用量见 usage。',
         '有效观测至少 1 小时且有消耗后才能估算，样本不足一天时波动较大。'].join('\n')
@@ -299,7 +315,7 @@ async function run(args: string[]) {
     }
     if (action === 'agents' && args.length === 1) {
       const reg = createRegistry({ root: home, env: process.env })
-      return transact(home, boundPage(), b => publicJSON(agentStatus(b, reg, Date.now())))
+      return transact(home, boundPage(), b => human ? showAgents(agentStatus(b, reg, Date.now()), b.seats) : publicJSON(agentStatus(b, reg, Date.now())))
     }
     if (action === 'feedback' && args.length === 3 && extra[0] === '--wait') return publicJSON(await feedbackAndWait(arg))
     if (action === 'as' && extra[0] === 'use') {
@@ -372,11 +388,31 @@ async function run(args: string[]) {
     ? transact(home, boundPage(), introduction) : introduction(emptyBoard())
 }
 
+// 业务层只执行一次。管道默认沿用旧协议，显式 JSON 不依赖是否连接终端。
+async function execute(args: string[], json: boolean) {
+  const [action = 'start'] = args
+  const human = visual() && !json
+  const result = await run(args, json, human) ?? 'null'
+  if (json) {
+    if (['brief', 'start', 'help', '--help', '-h', 'new', 'bind', 'check'].includes(action) ||
+      (action === 'as' && args[2] === 'brief')) return JSON.stringify({ message: clean(result) })
+    return result
+  }
+  return human ? display(action, result) : result
+}
+
 if (import.meta.main) {
+  const args = process.argv.slice(2)
+  const json = args[0] === '--json' || args.at(-1) === '--json'
+  if (args[0] === '--json') args.shift()
+  else if (json) args.pop()
   try {
-    console.log(await run(process.argv.slice(2)))
+    console.log(await execute(args, json))
   } catch (error) {
-    console.error(error instanceof Error ? error.message : '未能完成操作')
+    const message = error instanceof Error ? error.message : '未能完成操作'
+    const detail = message === help ? '命令或参数无效，请使用 --help 查看用法。' : message
+    console.error(json ? JSON.stringify({ error: clean(detail) }) :
+      visual() ? problem(detail, '运行 walle help 或 node walle.ts --help 查看用法。') : message)
     process.exitCode = 1
   }
 }

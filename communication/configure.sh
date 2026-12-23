@@ -5,7 +5,9 @@ umask 077
 cd "$HOME/team/communication"
 file="$HOME/feishu.env"
 [[ ! -L $file ]] || exit 1
-printf '\n  WALLE  /  飞书私聊\n  ────────────────────────────────────────\n\n'
+# shellcheck source=deploy/terminal.sh
+source ../deploy/terminal.sh
+ui_heading '飞书私聊'
 echo '  │  企业自建应用需开启机器人，并申请单聊接收和发消息权限。'
 echo '  │  私聊进入共享看板，绑定用户会收到伙伴报告和系统告警。'
 printf '\n  [/quit] 取消\n\n'

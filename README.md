@@ -36,6 +36,33 @@ Walle 是一个面向长期目标的多智能体自治框架，旨在解决传�
 
 对话中用 `/help` 查看所有对话命令，`/status` 查看本地运行情况，`/setup` 修改方向，`/limits` 调整预算与并发，`/quit` 退出。退出后后台继续工作。
 
+### 终端操作和程序接口
+
+在 Tabby 等交互终端中直接运行命令，Walle 会按窗口宽度排版。查看状态、看板和报告只读本地记录。`walle balance` 会联网刷新余额。用 `NO_COLOR=1 walle status` 关闭颜色。
+
+| 入口 | 终端里能看到什么 |
+| --- | --- |
+| `walle status` | 后台状态、目标、任务与提醒、今日用量和并发占用 |
+| `walle agents` | 岗位、成员、会话状态和交付关系。连线表示成果交给谁 |
+| `walle board` | 按状态分组的任务、验收要求、最近记录、收件箱与唤醒计划 |
+| `walle reports`、`walle learning` | 最新 10 份报告、环境认知、试验、经验与制度 |
+| `walle usage`、`walle ledger` | 今日用量、累计岗位占比、最近 10 次模型请求和最近 30 笔资源记录 |
+| `walle logs`、`walle channel logs` | 最近 50 条工作日志或 30 条飞书日志，界面时间按 UTC+8 显示 |
+
+对话中可直接输入 `/board`、`/agents`、`/reports`、`/direction`、`/status`、`/learning`、`/resources`、`/usage`、`/ledger`、`/balance`。这些查询不会写成反馈卡。`/balance` 和独立命令一样会联网。
+
+**脚本和 Agent 建议显式使用 `--json`**，放在命令前或末尾均可。即使在交互终端，查询也会输出可解析的 JSON，不加标题或颜色。需要完整卡片、请求和账本记录时使用 JSON。日志仍遵循各自的条数范围。
+
+```bash
+walle status --json
+walle --json board
+walle usage --json
+walle channel status --json
+node walle.ts agents --json
+```
+
+已有的看板、岗位等 JSON 管道保持原格式。默认的非交互输出保留旧命令行为，余额未配置时 `balance --json` 返回 `null`。查询参数错误时，命令以非零状态退出，JSON 错误写到标准错误。`chat`、`config`、`limits` 等需要输入的向导只用于交互，`setup --check --json` 可读当前配置。`join`、`replace` 和 `as` 继续使用原有会话协议，勿分享会话编号。
+
 ## VPS 首次部署
 
 **建议先用一键安装。** 在一台全新的 Ubuntu 24.04 VPS 上，用 root 或有 sudo 权限的管理员登录 SSH，在交互终端执行这一行。需要 Bash、curl、systemd、x86-64 或 ARM64。脚本适用于使用 apt 的 Ubuntu / Debian 主机。
@@ -103,7 +130,7 @@ bash walle-vps.run
 
 ### 第三步，第一次和伙伴对话
 
-执行 `walle chat`，跟着进度条填写 **长期目标 → 可用资源 → 反馈来源 → 硬边界 → 岗位并发 → 每日报备**。每次只需回答当前问题，按回车继续。标有「回车沿用」的项目可以直接接受当前值。
+执行 `walle chat`，跟着进度条填写 **长期目标 → 可用资源 → 反馈来源 → 硬边界 → 岗位并发 → 每日报备**。每次只需回答当前问题，按回车继续。标有「回车沿用」的项目可以直接接受当前值。在报备、核对和启动选择处，可用方向键切换，再按回车确认。也可以直接输入编号、时间或提示的字母。
 
 | 引导中的操作 | 输入 |
 | --- | --- |

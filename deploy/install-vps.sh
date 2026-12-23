@@ -6,6 +6,8 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 cd "$(dirname "$0")/.."
 # shellcheck source=deploy/downloads.sh
 source ./deploy/downloads.sh
+# shellcheck source=deploy/terminal.sh
+source ./deploy/terminal.sh
 base=/home/walle
 state=/var/lib/walle-install
 manager=/usr/local/bin/walle
@@ -59,15 +61,14 @@ if [[ $mode != install ]]; then
     if systemctl is-active --quiet "$service"; then restart+=("$service"); fi
   done
   if (( ${#restart[@]} )); then
-    printf '\n  WALLE  /  升级确认\n\n  升级会短暂重启正在运行的服务。请确认没有在途任务。\n'
-    printf '\n  [Y] 继续升级    [N / 回车] 暂不升级\n'
-    read -r -p '  › 请选择  ' confirm
-    [[ $confirm == y || $confirm == Y || $confirm == 确认 ]] || exit 0
+    ui_heading '升级确认'
+    echo '  升级会短暂重启正在运行的服务。请确认没有在途任务。'
+    ui_confirm '继续升级' '暂不升级' || exit 0
     trap restore_services EXIT
     systemctl stop "${restart[@]}"
   fi
   # shellcheck disable=SC2016
-  tar --exclude=node_modules --exclude=.git -cf - deploy AGENTS.md roles src adapters/llm watchdog.ts walle.ts test communication README.md RESOURCES.md ARCHITECTURE.md |
+  tar --exclude=node_modules --exclude=.git -cf - deploy install.sh AGENTS.md roles src adapters/llm watchdog.ts guard.mjs demo-*.ts walle.ts test communication README.md RESOURCES.md ARCHITECTURE.md |
     as_team bash -c '
       set -eu
       umask 077
@@ -99,6 +100,7 @@ else
     bash deploy/prepare.sh'
   walle_stage 6 '注册管理命令和 systemd 服务'
 fi
+install -D -m 644 deploy/terminal.sh /usr/local/lib/walle/terminal.sh
 install -D -m 755 deploy/walle "$manager"
 install -m 644 deploy/walle.service "$unit"
 install -m 644 deploy/walle-channel.service /etc/systemd/system/walle-channel.service
@@ -111,9 +113,10 @@ if [[ $mode == channel ]]; then exec "$manager" channel setup; fi
 if [[ $mode == install ]]; then
   walle_stage 7 '环境安装完成 · 未启动后台，未调用模型'
 else
-  echo '环境升级完成，保留原配置和工作数据。'
+  ui_ok '环境升级完成，保留原配置和工作数据。'
 fi
-echo '下一步'
-echo '  walle config    配置 DeepSeek 密钥'
+ui_heading '下一步'
+if [[ ! -f $base/walle.env ]]; then echo '  walle config    配置 DeepSeek 密钥'
+else echo '  walle status    查看运行状态和用量'; fi
 echo '  walle chat      首次约定目标、并发和汇报方式，确认后启动'
 echo '  walle help      查看常用命令'

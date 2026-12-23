@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { transact } from './src/store.ts'
+import { block, heading, problem, pulse, visual } from './src/terminal.ts'
 import { boundPage } from './walle.ts'
 import { refreshBalance } from './src/resources/balance.ts'
 import { createRegistry, type Registry } from './src/resources/registry.ts'
@@ -17,8 +18,11 @@ function boardStamp(root: string) {
 }
 
 export async function main(args: string[], root = import.meta.dirname, hostEdit = false) {
+  const json = args.includes('--json') || process.env.WALLE_GUARD_JSON === '1'
+  args = args.filter(x => x !== '--json')
   if (args.includes('--help')) {
-    console.log('node watchdog.ts [--once] [--model | --work]   默认只提醒。--model 生成简报。--work 并行调度岗位，发送组织与本人记忆至指定模型，并可使用获授权的外部资源。两种模型模式均可能产生费用。')
+    const usage = 'node watchdog.ts [--once] [--model | --work]   默认只提醒。--model 生成简报。--work 并行调度岗位，发送组织与本人记忆至指定模型，并可使用获授权的外部资源。两种模型模式均可能产生费用。'
+    console.log(json ? JSON.stringify({ usage }) : visual() ? heading('看门狗') + block(usage) : usage)
     return
   }
   const work = args.includes('--work')
@@ -36,7 +40,7 @@ export async function main(args: string[], root = import.meta.dirname, hostEdit 
   for (const name of ['SIGINT', 'SIGTERM'] as const) process.once(name, () => stop.abort())
   await watch({ root, page, resources, modelName: process.env.WALLE_CHAT_MODEL, signal: stop.signal,
     work, once, hostEdit, currentPage: () => boundPage(root), onResult(out) {
-      console.log(JSON.stringify(out))
+      console.log(visual() && !json ? heading('看门狗') + '\n' + block(pulse(out)) : JSON.stringify(out))
       if (once && (out.failed || ('errors' in out && out.errors.length))) process.exitCode = 1
     } })
 }
@@ -95,6 +99,7 @@ async function runWatch({ root, page, resources, modelName, signal, work, once, 
 }
 
 if (import.meta.main) main(process.argv.slice(2)).catch(error => {
-  console.error(error instanceof Error ? error.message : '看门狗运行失败。')
+  const message = error instanceof Error ? error.message : '看门狗运行失败。'
+  console.error(process.argv.includes('--json') ? JSON.stringify({ error: message }) : visual() ? problem(message) : message)
   process.exitCode = 1
 })
