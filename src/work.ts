@@ -2,7 +2,10 @@ import { organizationView, permissions, has } from './contracts.ts'
 import { runPrograms } from './programs.ts'
 import { change } from './board.ts'
 import type { Board } from './board.ts'
-import { checkNote, publicJSON, teamStatus } from './context.ts'
+import { panelIndex, roleCards } from './panels.ts'
+import { archivedTask } from './task-archive.ts'
+import { fullHistory } from './history.ts'
+import { currentConsensus, checkNote, publicJSON, teamStatus } from './context.ts'
 import { applyDecision, DecisionError, instructions, type Decision } from './decision.ts'
 import { appendVersions, captureMemory, MemoryDeliveryError, queueMemory } from './delivery.ts'
 import { ensureMember } from './memory.ts'
@@ -12,8 +15,8 @@ import { projectBrief } from './information.ts'
 import { transact } from './store.ts'
 import { activePlan, canWake, notify, startup, tick } from './wake.ts'
 import { canRequest, catalog, reserveModel, invokeMetered, settleModel } from './resources/gateway.ts'
-import { dispatch } from './resources/dispatch.ts'
-import { offlineRegistry, type ModelFn, type Registry } from './resources/registry.ts'
+import { dispatch, executorActive } from './resources/dispatch.ts'
+import { refreshPrograms, offlineRegistry, type ModelFn, type Registry } from './resources/registry.ts'
 import { parallelism } from './parallel.ts'
 import { schedule, pollInterval, type Running } from './scheduler.ts'
 
@@ -21,7 +24,7 @@ export type WorkOptions = {
   root: string, page: string, start: boolean, now?: () => number,
   work?: ModelFn, resources?: Registry,
   modelName?: string, dailyLimit?: number, signal?: AbortSignal,
-  live?: boolean, guideRoot?: string, hostEdit?: boolean,
+  live?: boolean, guideRoot?: string, hostEdit?: boolean, heartbeat?: () => void,
   recovery?: { correctDecisionOnce?: boolean, remindSelfReview?: boolean },
 }
 
@@ -29,6 +32,15 @@ function prepare(b: Board, start: boolean, now: number) {
   if (b.paused) return
   if (start) startup(b, now)
   tick(b, now)
+  // 只提醒一次。未启动的预留给调度器留出交接时间，执行中的进程必须先退出。
+  for (const c of b.cards) {
+    if (!c.pendingResource) continue
+    const entry=b.resources?.ledger.findLast(row=>row.id===c.pendingResource)
+    if (!entry || entry.status!=='reserved' || entry.alertedAt || executorActive(entry.executorPid)) continue
+    if (!entry.executorPid && now-Date.parse(entry.at)<90_000) continue
+    notify(b,'commander','resource:unknown','委托 #'+c.id+' 未收到结果，先核实外部记录。可用 close_unknown 标为结果未知，不能推断已执行或未执行。编号 '+entry.id,now,'commander')
+    entry.alertedAt=new Date(now).toISOString()
+  }
   for (const seat of Object.values(b.seats)) {
     const s = seat.session
     if (s?.leaseUntil !== undefined && s.leaseUntil <= now) change(b, ['leave', s.id], now)
@@ -48,7 +60,7 @@ function unchanged(b: Board, job: Job) {
 
 // 只校验实际引用的卡。另一岗位交付时，正在生成的伙伴答复和对其他卡的验收仍然有效。
 export function checkReferences(b: Board, job: Job, decision: Decision) {
-  const references = ['reply', 'use', 'note', 'accept', 'decline', 'assign', 'submit', 'hold', 'release', 'approve', 'reopen']
+  const references = ['defer', 'reply', 'use', 'note', 'accept', 'decline', 'assign', 'submit', 'hold', 'release', 'approve', 'reopen']
   function check(id: string) {
     if (!job.revisions.has(id) || job.revisions.get(id) !== b.cards.find(c => String(c.id) === id)?.rev) throw new StaleDecision()
   }
@@ -56,7 +68,8 @@ export function checkReferences(b: Board, job: Job, decision: Decision) {
   for (const id of decision.links?.dependsOn ?? []) check(String(id))
   for (const [op, arg, second] of decision.actions) {
     if (references.includes(op)) check(arg)
-    if (op === 'evidence' && !second.startsWith('usage:')) check(second)
+    if (op === 'evidence' && !second.startsWith('usage:') &&
+        (b.cards.some(c=>String(c.id)===second) || !archivedTask(b,Number(second)))) check(second)
   }
   for (const plan of decision.next) {
     const [op, id] = plan[0] === 'for' ? plan.slice(2) : plan
@@ -74,7 +87,8 @@ export function outcome(b: Board, ticket: string, completed: boolean, work: 'sav
 
 // 伙伴可能休眠很久。除最近活动外，保留上次沟通以来更早的定向消息。
 function recentActivity(b: Board, role: string) {
-  const rows = b.activity ?? []
+  const rows = role==='partner' && b.archivedCounts?.activity && !b.activity?.some(r=>r.role==='partner')
+    ? fullHistory(b).activity : b.activity ?? []
   if (role !== 'partner' || rows.length <= 30) return rows.slice(-30)
   const last = rows.findLastIndex(row => row.role === role)
   const earlier = rows.slice(last + 1, -30).filter(row => row.messages?.some(m => m.to === role))
@@ -92,10 +106,12 @@ export function recentHandoff(text: string, heading: '运行交接' | '交接历
 
 function acquire(b: Board, opts: WorkOptions, reg: Registry, now: number, limit: number, deferred: Set<string>,
   running: ReadonlyMap<string, Running>, humanOnly: boolean, guide: typeof instructions, continuation?: Continuation) {
-  if (b.paused) return
+  // 发布已排队时先收齐在途回执，待办保留给新版本，避免高负载下持续补位。
+  if (b.paused || (opts.hostEdit && b.draft?.ready)) return
   // 名额、席位和模型预留在同一事务内检查。等待外部程序的岗位没有会话，但仍在工作。
   const capacity = parallelism(b, reg.maxWorkers)
-  const pending = new Set(b.cards.filter(c => c.pendingResource).map(c => c.role))
+  const pending = new Set(b.cards.filter(c => c.pendingResource && !(has(b,c.role,'resources') &&
+    b.resources?.ledger.findLast(r=>r.id===c.pendingResource)?.alertedAt)).map(c => c.role))
   // 工具刚返回时也检查人类消息，避免自动接续抢走伙伴能用的最后一次模型额度。
   if (continuation && continuation.role !== 'partner' && !b.seats.partner.session && !pending.has('partner') &&
       b.inbox.some(n => n.from === 'human' && canWake(n) && !n.workError) &&
@@ -122,7 +138,7 @@ function acquire(b: Board, opts: WorkOptions, reg: Registry, now: number, limit:
   const inbox = b.inbox.filter(n => canWake(n) && n.role === role && !n.workError)
   let system: string
   try {
-    ensureMember(opts.root, seat.member)
+    ensureMember(opts.root, seat.member, true)
     system = guide(opts.guideRoot ?? opts.root, role)
   } catch {
     for (const n of inbox) n.workError = { count: n.count, at: now, reason: '岗位说明或该成员的个人记忆无法读取。' }
@@ -144,17 +160,19 @@ export function reserveStep(b: Board, opts: WorkOptions, reg: Registry, now: num
   const runtime = s.runtime
   const correction = inbox.find(n => n.correction)?.correction
   s.leaseUntil = now + 90_000
-  const memory = captureMemory(opts.root, seat.member)
+  const memory = captureMemory(opts.root, seat.member, true)
   const { active } = checkNote([memory.consensus, memory.knowledge, memory.history].map(doc => doc.text).join('\n\n'))
   const snapshot = {
     role, runtime, member: seat.member, at: new Date(now).toISOString(), duty: seat.duty,
     ...organizationView(b,role),
     sourceRevision: opts.hostEdit && has(b,role,'evolve') ? { draft:b.draft?.version ?? 0, last:b.releases?.at(-1) } : undefined,
-    seats: Object.fromEntries(Object.entries(b.seats).map(([id,{playbook,...seat}])=>[id,seat])), staffing: b.staffing, cards: b.cards, activity: recentActivity(b, role),
+    seats: Object.fromEntries(Object.entries(b.seats).map(([id,{playbook,...seat}])=>[id,seat])), staffing: b.staffing,
+    cards: reg.model.nativeTools ? b.cards : roleCards(b,role,inbox), activity: recentActivity(b, role),
+    boards: reg.model.nativeTools ? undefined : panelIndex(b,role,inbox),
     resources: catalog(reg, b, now, role, limit),
     teamStatus: teamStatus(b, role), budget: { ...b.budget, limit: Number.isFinite(limit) ? limit : null },
     alarms: b.alarms.filter(a => activePlan(a) && (has(b,role,'schedule') || a.role === role)), inbox,
-    memory: { consensus: recentHandoff(memory.consensus.text, '运行交接'), rules: active,
+    memory: { consensus: recentHandoff(currentConsensus(memory.consensus.text,b.direction), '运行交接'), rules: active,
       learning: learningView(memory), self: visibleNotes(memory.self.text, 'self'),
       knowledge: visibleNotes(memory.knowledge.text, 'knowledge'), history: recentHandoff(memory.history.text, '交接历史') },
   }
@@ -171,7 +189,7 @@ export function reserveStep(b: Board, opts: WorkOptions, reg: Registry, now: num
     request.payload = view.payload
     revisions = view.revisions
     marks = view.marks
-  } else revisions = new Map(b.cards.map(c => [String(c.id), c.rev]))
+  } else revisions = new Map(snapshot.cards.map(c => [String(c.id), c.rev]))
   const entry = b.resources!.ledger.at(-1)!
   if (correction) entry.correctionOf = correction.ticket
   const piRun = entry.piRun = run ?? ticket
@@ -189,6 +207,8 @@ export async function workSweep(opts: WorkOptions) {
   if (opts.dailyLimit !== undefined && !Number.isSafeInteger(opts.dailyLimit) || dailyLimit < 1) throw Error('每日调用上限必须为正整数。')
   const reg = opts.resources ?? (opts.work && offlineRegistry(opts.work, root))
   if (!reg) throw Error('工作模式需要明确配置模型资源。')
+  refreshPrograms(reg)
+  reg.disk?.() // 在写事务之外预热磁盘统计。
   const native = reg.model.nativeTools ? await import('./native-work.ts') : undefined
   const guide = native?.nativeInstructions ?? instructions
   const scripted = native ? undefined : await import('./scripted-pi.ts')
@@ -212,6 +232,7 @@ export async function workSweep(opts: WorkOptions) {
     }
   }
   const poll = (running: ReadonlyMap<string, Running>) => {
+    opts.heartbeat?.()
     if (!running.size) return
     const at = now()
     // 常驻看门狗在下一批继续调度，不能因为某个岗位仍在等外部程序而让其余岗位停摆。

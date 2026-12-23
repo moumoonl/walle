@@ -41,8 +41,13 @@ function scan(text: string, name: Notes) {
   return { lines, positions }
 }
 
+// 公共知识常在多个席位的连续推理中重复使用。个人笔记不进入跨会话缓存。
+let shared: { text:string, visible:string } | undefined
 export function visibleNotes(text: string, name: Notes): string {
-  return scan(text, name).lines.join('')
+  if (name === 'knowledge' && shared?.text === text) return shared.visible
+  const visible = scan(text, name).lines.join('')
+  if (name === 'knowledge') shared = {text, visible}
+  return visible
 }
 
 export function archiveNote(text: string, name: Notes, id: string, reason: string): string {

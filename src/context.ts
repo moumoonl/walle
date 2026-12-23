@@ -1,3 +1,4 @@
+import { charter, principles } from '../survival/foundation.mjs'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { has } from './contracts.ts'
@@ -12,7 +13,9 @@ import { activePlan, canWake } from './wake.ts'
 
 export function roleGuide(root: string, role: Role) {
   const file = role === 'partner' || role === 'commander' ? role : 'member'
-  return ['AGENTS.md', 'roles/' + file + '.md'].map(name => readFileSync(join(root, name), 'utf8').trim()).join('\n\n')
+  const shared = readFileSync(join(root,'AGENTS.md'),'utf8').split('\n')
+    .filter(line=>!principles.includes(line.replaceAll('**','').trim())).join('\n').trim()
+  return [charter, shared, readFileSync(join(root,'roles',file+'.md'),'utf8').trim()].join('\n\n')
 }
 
 // 旧项目曾经离任的成员可能只留有个人文件。自动设岗不得继承他们的身份。
@@ -80,6 +83,19 @@ export function currentRules(history: string) {
   return parseRules(splitSections(history).get('制度演变') ?? [])
 }
 
+// 已有实例可能保留空白模板的占位行。只替换这些默认值，保留自写交接和原文件。
+export function currentConsensus(text:string, direction?:Board['direction']) {
+  if (!direction?.goal) return text
+  return text
+    .replace(/^\*\*状态\*\*\s+待启动$/m,'**状态**　见当前看板')
+    .replace(/^\*\*长期目标\*\*\s+待负责人指定。优先读取看板 direction 中最新的目标和价值判断。$/m,'**长期目标**　见 direction')
+    .replace('尚未约定时待负责人指定。','')
+    .replace(/^\*\*本阶段怎样算完成\*\*\s+待确认$/m,'**本阶段怎样算完成**　见当前任务的验收条件')
+    .replace(/^\*\*范围与限制\*\*\s+等待负责人说明可用资料、授权范围和需要本人决定的事项。$/m,'**范围与限制**　见 direction 和现实授权')
+    .replace(/^\*\*下一步\*\*\s+记录负责人的第一条委托，约定首份可检查的成果。$/m,'**下一步**　结合最新看板和反馈判断')
+    .replace('目标尚未明确时，保持待启动。','')
+}
+
 // 会话编号只在登记或交接时返回，普通看板和接手说明不回显他人的编号。
 export function publicJSON(value: unknown, indent = 2) {
   return JSON.stringify(value, (key, v) => {
@@ -104,6 +120,19 @@ const fields = ['状态', '长期目标', '本阶段怎样算完成', '范围与
 const transitions = new Map([
   ['初始', ['提议']], ['提议', ['试行', '撤回']], ['试行', ['采纳', '撤回']], ['采纳', ['废止']],
 ])
+
+// 老格式和明确绑定试验的记录仍按原约定复核。带署名的自主决定可以直接生效。
+export function directRule(reason: string) {
+  return /^\S+ · M\d{2,8} · 依据 \S/.test(reason)
+}
+export function rulePhase(previous: string, phase: string, reason: string) {
+  if (directRule(reason)) {
+    if (phase === '修改' && previous === '采纳') return '采纳'
+    if (phase === '采纳' || (phase === '归档' && previous !== '初始')) return phase
+    if (phase === '试行' && previous !== '采纳') return phase
+  }
+  if (transitions.get(previous)?.includes(phase)) return phase
+}
 
 function splitSections(body: string) {
   const parts = new Map<string, string[]>()
@@ -152,8 +181,10 @@ function parseRules(records: string[]) {
       throw Error('制度记录需要 编号｜阶段｜依据｜决定与适用范围')
     }
     const previous = rules.get(id)?.phase ?? '初始'
-    if (!transitions.get(previous)?.includes(phase)) throw Error(`${id} 不能从${previous}转为${phase}`)
-    rules.set(id, { phase, decision, reason })
+    const status = rulePhase(previous, phase, reason)
+    if (!status) throw Error(`${id} 不能从${previous}转为${phase}`)
+    rules.delete(id)
+    rules.set(id, { phase:status, decision, reason })
   }
   return rules
 }

@@ -51,7 +51,7 @@ bash walle-vps.run
 curl -4fL --progress-bar https://raw.githubusercontent.com/moumoonl/walle/main/install.sh | bash -s -- upgrade
 ```
 
-如果服务正在运行，输入 `y` 允许短暂重启。升级会核对文件，备份将替换的代码到 `/home/walle/walle-backup.*/`，保留看板、记忆、密钥和预算。遇到本地代码改动或自主发布版本请手动合并。通过 Tabby 上传新安装包时可执行 `bash walle-vps.run upgrade`。
+如果服务正在运行，输入 `y` 允许短暂重启。升级会核对文件，备份将替换的代码到 `/home/walle/walle-backup.*/`，保留看板、记忆、密钥和预算。发现不认识的本地代码改动会停止覆盖。若实例已有自主运行版本或待确认发布，本次只更新母版源码，在运行实例里保留原有代码和恢复记录。请单独评估、合并和验证需要的更新。通过 Tabby 上传新安装包时可执行 `bash walle-vps.run upgrade`。
 
 升级后运行 `walle status` 检查服务。换用专用账号时，运行 `walle config` 输入新 Key。再运行 `walle balance` 检查人民币余额。原先未启动的服务保持停止，执行 `walle chat` 可继续引导。
 
@@ -101,9 +101,17 @@ curl -4fL --progress-bar https://raw.githubusercontent.com/moumoonl/walle/main/i
 
 **管理员维护服务**时，使用 `sudo systemctl stop walle` 暂停进程，使用 `sudo systemctl start walle` 启动。改动 `walle.env` 后执行 `sudo systemctl restart walle`。修改服务文件时须先执行 `sudo systemctl daemon-reload`。
 
+## 外部工具凭据
+
+`walle credential set` 写入运行实例的 `.walle/credentials/`。目录权限为 0700，文件权限为 0600，使用本机所属用户可读的明文存储。相同系统账户运行的工具和允许自主修改的宿主代码仍需信任。工具只应使用所需权限的专用凭据。配置中的变量可以沿用旧环境，显式移除后不会回退使用该环境变量。
+
+升级前的外部授权缺少配置指纹，需要重新核对并分配。更换外部命令、参数、变量清单或文件交换权限还需重新绑定凭据。用 `walle resources`、`walle credential list` 核实状态。若从备份恢复，请在启动前确认已撤销的凭据没有因还原旧文件而重新可用。
+
 ## 备份与恢复
 
-先等待在途的外部操作完成。用管理员账号记录两个服务的状态，再停止正在运行的服务。下面的命令只会备份 `team` 目录，包含看板、记忆、绑定信息、未发送的消息和恢复副本。请独立保管目录外的 `walle.env` 和可选的 `feishu.env`。
+每个实例的 `.walle-id` 与 `.walle/board.sqlite` 成对使用。已登记的实例丢失看板、看板行或误接另一实例数据时会拒绝继续。切勿删除标识来重建空库。请将隐藏文件、记忆及看板作为同一份数据备份。
+
+先等待在途的外部操作完成。用管理员账号记录两个服务的状态，再停止正在运行的服务。下面的命令只会备份 `team` 目录，包含看板与任务档案、记忆、共享工作区及其历史、绑定信息、未发送的消息和恢复副本。**这份备份包含本地工具凭据**，应限制访问并加密保管。请独立保管目录外的 `walle.env` 和可选的 `feishu.env`。
 
 ```bash
 systemctl is-active walle
@@ -121,9 +129,29 @@ sudo -u walle bash -c 'umask 077 && cd /home/walle && tar --exclude=team/node_mo
 
 把备份复制到受控的异机存储，独立保管密钥。恢复时先在空目录解包，核对文件归属，用 `walle` 用户在还原的 `team` 内执行 `npm ci --ignore-scripts`、`node walle.ts check local` 和 `node walle.ts direction`。确认旧实例已停止、历史回执与计划一致后，再让服务指向还原目录。
 
-**手动更新模板**只会改变 `~/walle`。已运行的 `~/team` 是独立副本。更新现有组织前先备份，在副本上验证代码、依赖和旧数据兼容性，保留原有 `.walle/`、`memory/` 与自定义资源。
+**手动更新模板**只会改变 `~/walle`。已运行的 `~/team` 是独立副本。更新现有组织前先备份，在副本上验证代码、依赖和旧数据兼容性，保留原有 `.walle-id`、`.walle/`、`memory/`、`workspace/` 与自定义资源。
 
-**代码演化**默认允许有职权的岗位在 QuickJS 中编写组织程序。`guard.mjs` 会保存可装载的应急副本，主程序异常退出时尝试切换一次。代码回退不会撤销账单、外部操作或数据变更。仅在隔离环境评估 `WALLE_SELF_EDIT=1`，启用后候选宿主代码能接触运行进程的文件、网络和凭据。详见[恢复限制](../ARCHITECTURE.md#宿主代码改版与恢复)。
+工作区当前文件存放在 `workspace/`。变更记录和小文稿历史在 `.walle/workspace.sqlite`，移除的大文件和二进制原件默认按内容去重，存入 `.walle/workspace-files/`。请一起备份。显式使用 `archive:false` 移除文件只保留操作记录和已有的历史，可能无法恢复。绕过工作区工具直接改写文件也无法保证保留原件。
+
+文件交付使用同一文件系统上的排他硬链接。请将工作区与 `.walle/` 放在支持硬链接的同一卷，给临时目录和工作区留出副本空间。磁盘占用见 `walle resources`。程序异常中断后若 `walle workspace history` 出现 `pending`，先用请求编号对照任务回执、账本和文件版本，核实是否已交付。`.walle/workspace-staging/` 存放尚未发布的临时文件，请勿在有在途请求时清理。
+
+### 自主改版与维修工
+
+默认由 `guard.mjs` 运行看门狗。普通 QuickJS 组织程序继续使用自身的回退机制。宿主改版和付费维修分开启用。VPS 用管理员编辑 `/home/walle/walle.env`，每项只保留一行，修改后仅重启原本运行的工作服务。
+
+| 配置 | 作用 |
+| --- | --- |
+| `WALLE_SELF_EDIT=1` | 在 `guard.mjs --work` 启用宿主源码工具和自主发布。只建议在独立的测试环境启用 |
+| `WALLE_REPAIR=1` | 同时启用自主发布后，全部可用版本均失败时允许维修工把局部源码送给所配模型，可能产生费用 |
+| `WALLE_HEALTH_TIMEOUT_MS=180000` | 调度进度超时，默认三分钟。慢磁盘和长时间同步任务需要留出余量 |
+
+**检查恢复**　运行 `walle logs`、`walle resources --json` 和 `walle ledger --json`。看板不可读时，查看 `/home/walle/team/.walle/rescue/state.json` 的 `events`。看到 `unavailable` 时先检查磁盘、Node、依赖、数据库和代码版本兼容性。保留原目录，避免清空数据库、重复外部操作或反复收费。修复基础环境后再启动。若要退出自主版本，先停服务，将 `WALLE_SELF_EDIT` 改回 0，再用安装目录原版启动并核对回执。
+
+**余额与回执**　工作版本全部不可用时，常驻守护仍可在已启用维修且受额度阻挡时等待余额恢复。停机、暂停和禁用维修始终优先。未决外部委托不会自动重放。资源管理者核对外部记录后，可用 `close_unknown` 附理由标为结果未知，原计次保留。
+
+**手动检查点**　先停止工作服务，以 walle 用户在 team 目录运行 `node guard.mjs checkpoint`。检查点取自安装源码，重复操作不会累计相同副本。自动发布、维修和检查点互斥。自动轮换只清理恢复目录中的代码包，不清理升级备份、记忆和账本。代码回退不会撤销账单、外部操作或数据变更。
+
+**隔离范围**　自主代码仍能读取运行环境和凭据，外部程序具有部署账户权限。启动检查会执行候选模块。请在独立账户或容器中约束可访问文件、网络和支出，保留异机备份。[版本选择与维修流程](../ARCHITECTURE.md#宿主代码改版与恢复)
 
 ## 常见问题
 

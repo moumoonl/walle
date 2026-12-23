@@ -16,11 +16,24 @@
 
 验收标准是按实际结果说明两次申请。第二份样本始终未执行。这里停止的是超限资源的调用，已获准的模型回合仍可用于交付。模型额度也用完时，回执保留在卡片上，未完成的提醒留待后续处理。该演示使用[离线脚本协议](src/scripted-pi.ts)，真实模型的推理次数取决于实际工具调用和后续判断。
 
+## 磁盘空间
+
+`walle resources --json`、伙伴、指挥官和持有 `resources` 职权的岗位可看到 `disk`。组织程序也可通过 `context.disk` 使用本岗位可见的数据。
+
+- `availableBytes` 和 `totalBytes` 属于项目所在文件系统。`usedBytes` 按分配块估算本组织的看板与任务档案、记忆、工作区及其历史、恢复目录、本地日志和临时目录占用。排除链接，超过扫描范围或读取不完整时 `partial` 为真。不含系统日志、依赖、外部程序目录和 VPS 升级备份。
+- `volumeGrowthBytesPerDay` 根据最近七天内至少间隔一小时的可用空间变化估算。正值代表全卷可用空间在减少，可能来自其他程序。`estimatedDaysFree` 仅在净增长为正时提供。缺少样本时返回 null。守护进程每小时最多记录一条，常驻进程的目录统计缓存一分钟。
+- `extraBuilds` 是额外希望保留的旧版本数量。开启宿主改版后，指挥官可调用 `source` 并设置 `{"op":"retain","keep":2}`。下一轮巡检应用，调小会清理多余旧版，调大只能保留之后轮换出的版本。默认 0。系统不会自动清理组织资料或按某个磁盘百分比停工。
+- `disk.recovery` 提供版本标识及最近事件和故障类型。维修请求在共享账本中以 `capability=repair` 标识，独立署名为 `@repair`。维修工和伙伴没有预留资金，也不受指挥官给自己设的内部次数限制影响。实际用量和人工设置的硬限仍由全体共享。
+
+## 能力目录与外部操作
+
+通过伙伴转交、从工具回执取得说明、在工作区整理 SOP 或编写组织程序，都可进入[能力目录](resources/README.md)。查看目录可用 `walle abilities`。只给出线索不会产生执行权限。长工具说明仅在 Pi 快照中提供前 160 个 UTF-16 码元，按需用 `capability read` 读取完整说明。
+
 ## 谁控制什么
 
-部署者在 [注册表](src/resources/registry.ts) 中提供可信适配器、额外限制和资源上限。持有 `resources` 职权的岗位在现有范围内分配、调整、收回能力。授权绑定岗位与成员编号，换会话保留，换人或撤岗时收回。回收、重新授权或同名重建都不会清零当日用量。每项授权是使用上限，组织共享总池，授权时不会预扣总池余额。
+部署者在 [注册表](src/resources/registry.ts) 中提供可信适配器、额外限制和资源上限。持有 `resources` 职权的岗位在现有范围内分配、调整、收回能力。授权绑定岗位与成员编号，换会话保留，换人或撤岗时收回。回收、重新授权或同名重建都不会清零当日用量。指挥官可给岗位指定每日调用次数，也可把 limit 设为 `"shared"`，共享宿主可用额度。两者均不预扣总池余额。外部程序可省略宿主日限额，用量照常记账。若同时使用 shared 且宿主没有限额，平台仍可能持续收费。
 
-`llm` 是系统启动工作与值班简报的模型资源，所有岗位共用。具备 `schedule` 的岗位用 `set_model_limit` 或手动命令 `limit` 设置除伙伴以外的岗位请求次数。伙伴仅受项目共享上限约束，任何岗位，不能用工具动作直接调用 `llm`。普通工具默认没有授权。内置离线文字测量按 Unicode 码点数返回结果。部署者可在 `resources/` 增加外部程序，Agent 根据 `guide` 和实际效果决定怎样使用。外部程序自己的模型费用需单独控制。
+`llm` 是系统启动工作与值班简报的模型资源，所有岗位共用。具备 `schedule` 的岗位用 `set_model_limit` 或手动命令 `limit` 设置除伙伴以外的岗位请求次数。伙伴仅受项目共享上限约束。岗位不能用工具动作直接调用 `llm`。普通工具默认没有授权。内置离线文字测量按 Unicode 码点数返回结果。部署者可在 `resources/` 增加外部程序，Agent 根据 `guide` 和实际效果决定怎样使用。外部程序自己的模型费用需单独控制。
 
 ## 指挥官与执行岗怎样用
 
@@ -49,11 +62,25 @@ node walle.ts as C revoke worker simulator measure
 
 手动调用直接返回回执。卡片可以是待办或本会话已领取状态，调用后版本增加，再提交时使用新版本。账本与回执用同一个 `id` 关联。账本记录时间、岗位、成员、资源、能力、用量和状态，授权与回收还记录操作者。账本不记录提示词、密钥、模型回答或工具正文。卡片上的工具输出属于共享资料。
 
+支持[文件交换](resources/README.md#交换文件)的程序在资源目录中带有 `files: true`。人工调用时可在文字参数后追加一个文件清单 JSON。下面假设 `compress` 已授权，请替换会话编号、卡号、卡片版本和输入文件的 SHA-256。
+
+```sh
+node walle.ts workspace stat "资料/原表.csv"
+node walle.ts as W use 12 1 compress run "压缩原表" '{"inputs":[{"path":"资料/原表.csv","revision":"完整版本"}],"outputs":["交付/原表.csv.gz"]}'
+node walle.ts workspace history "交付/原表.csv.gz"
+```
+
+回执的 `inputs` 和 `outputs` 记录本次交接的路径、字节数和内容版本。工作区历史记录中的 `requestId` 可与回执编号核对。没有成功回执时，先核实工作区和外部状态再决定是否重试。
+
 | 状态或原因 | 含义 |
 | --- | --- |
 | `ok` | 资源调用成功。模型返回成功与工作决定校验通过分别记录 |
 | `not_granted`、`unknown_capability` | 缺少授权或未登记的能力 |
 | `role_limit`、`project_limit` | 岗位或组织额度不足，适配器未执行 |
+| `files_unsupported`、`invalid_files` | 资源未启用文件交换或文件清单格式无效 |
+| `input_changed`、`output_exists` | 输入版本不符或输出路径冲突。核对回执状态，发布时才遇到的冲突仍会计费 |
+| `missing_output`、`invalid_output` | 工具未交齐声明的文件或输出无效 |
+| `publication_cancelled`、`publication_unconfirmed` | 工具已经运行，文件发布被取消或结果未确认。结合请求编号与工作区历史核实 |
 | `failed` | 已尝试执行，失败也计入使用次数 |
 | `reserved`、`usage_unknown` | 请求仍在途或用量未知。保留已有预留，防止重复支出 |
 | `in_flight`、`running` | 外部程序已预留、正在执行。卡片保留请求编号，异常退出后须先核实再处理 |
@@ -84,7 +111,7 @@ node walle.ts as C revoke worker simulator measure
 | --- | --- |
 | `WALLE_CHAT_DAILY_LIMIT` | 可选的每日请求次数硬限，默认不设，工作和简报共用 |
 | `WALLE_MAX_WORKERS` | 可选的宿主并发硬限，非负整数。未配置时组织上限默认 8，可用 `walle limits` 调整。指挥官未指定时最多并行 2 个。伙伴和指挥官各有独立席位，所有岗位共用模型预算 |
-| `WALLE_SIMULATOR_DAILY_LIMIT` | 模拟资源每日总量，默认 8，0 停用 |
+| `WALLE_SIMULATOR_DAILY_LIMIT` | 未配置模型地址时，离线模拟默认每天 8 次。配置模型地址后默认不登记模拟工具，显式设置本项可启用，0 停用 |
 | `WALLE_CHAT_DAILY_TOKENS` | 可选的每日输入加输出 Token 上限 |
 | `WALLE_CHAT_DAILY_MICROS` | 可选的每日费用上限，按百万分之一货币单位填写 |
 | `WALLE_CHAT_INPUT_BOUND` | 接入端保证的每次最大输入 Token 数。启用 Token 或费用上限时必填 |
@@ -100,8 +127,8 @@ node walle.ts as C revoke worker simulator measure
 ## 添加适配器
 
 - [types.ts](src/resources/types.ts) 定义资源描述、状态、估算、执行结果、用量与回执。只把可公开的描述交给模型。
-- [registry.ts](src/resources/registry.ts) 由宿主显式注册资源和策略。新增能力要提供唯一标识、支持的操作、输入规则和硬上限。模型无法载入脚本、自行添加账户或指定任意地址。
+- [registry.ts](src/resources/registry.ts) 由宿主显式注册资源和策略。新增外部程序需要唯一标识、操作说明和宿主可执行入口，日限额可选。通用资源调用不能指定任意宿主命令或自行添加账户。
 - [policy.ts](src/resources/policy.ts) 检查授权与额度。扩展策略只返回额外的拒绝原因，不能放宽内置限制。策略应是无副作用的纯函数。
 - [gateway.ts](src/resources/gateway.ts) 负责调度、预留和结算。[ledger.ts](src/resources/ledger.ts) 将用量与岗位和卡片关联。
 - [模型适配器](adapters/llm/chat-compatible.ts) 使用 Chat Completions 兼容端点。自动工作模式要求端点支持 `tools`、`tool_calls` 及通过 `tool_call_id` 关联的工具消息。[模拟适配器](adapters/simulator.ts) 演示同步纯函数，和看板变更在同一事务内执行。
-- [通用程序适配器](adapters/program.ts) 以标准输入和输出交换文本。[调度器](src/resources/dispatch.ts) 在事务外执行，预留和回执分开提交。若程序会产生外部影响，应在工具侧提供幂等和结果核实能力。[注册示例和中断处理](resources/README.md)
+- [通用程序适配器](adapters/program.ts) 以标准输入和输出交换文本，可选用文件清单传递工作区原件的副本和产物。[调度器](src/resources/dispatch.ts) 在事务外执行，预留和回执分开提交。若程序会产生外部影响，应在工具侧提供幂等和结果核实能力。[注册示例和中断处理](resources/README.md)

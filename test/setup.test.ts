@@ -140,7 +140,19 @@ test('伙伴从引导接手并向指挥官提议，跨日恢复后通过 Pi 工�
   assert.equal(read().alarms.length, 1)
 })
 
-test('快速引导聚焦目标、资源、硬边界和报备，完整引导可深化，之后快捷调整保留细节', t => {
+test('新实例允许暂不补充任务限制，后来明确的要求在重设时继续保留', t => {
+  const { run, read } = team(t)
+  const out = run(['setup', '--first'], ['持续改善服务', '', '', '', '', '', 'y'])
+  assert.match(out, /明确边界[\s\S]*不会自动设置工具权限或拦截操作/)
+  assert.match(read().direction!.boundaries, /仍须遵守已有授权和禁令/)
+  assert.deepEqual(read().resources?.grants ?? [], [])
+  run(['setup', '--quick'], ['', '', '只用授权资料', '', 'y'])
+  run(['setup'], [...answers.map(() => ''), '', 'y'])
+  assert.equal(read().direction?.boundaries, '只用授权资料')
+  assert.deepEqual(read().resources?.grants ?? [], [])
+})
+
+test('快速引导聚焦目标、资源、明确边界和报备，完整引导可深化，之后快捷调整保留细节', t => {
   const { run, read } = team(t)
   const draft = ['帮助新人', '试用记录', '不对外发布', '17:30']
   assert.match(run(['setup', '--quick'], [...draft, 'n']), /未更改/)

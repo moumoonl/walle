@@ -6,7 +6,7 @@
 
 首次一键部署完成后运行 `walle config`。把 DeepSeek API Key 粘贴到隐藏输入框，输入时不会回显。更换密钥会重启正在运行的工作服务。新密钥会通过模型列表检查，保存在 `/home/walle/walle.env`，权限为 `600`。目标和聊天中请勿输入凭据。
 
-执行 `walle chat`，跟着进度条填写 **长期目标 → 可用资源 → 反馈来源 → 硬边界 → 岗位并发 → 每日报备**。每次只需回答当前问题，按回车继续。标有「回车沿用」的项目可以直接接受当前值。在报备、核对和启动选择处，可用方向键切换，再按回车确认。也可以直接输入编号、时间或提示的字母。
+执行 `walle chat`，跟着进度条填写 **长期目标 → 可用资源 → 反馈来源 → 明确边界 → 岗位并发 → 每日报备**。每次只需回答当前问题，按回车继续。标有「回车沿用」的项目可以直接接受当前值。在报备、核对和启动选择处，可用方向键切换，再按回车确认。也可以直接输入编号、时间或提示的字母。
 
 ![首次约定的第 1 步，填写长期目标](images/first-chat.png)
 
@@ -20,6 +20,7 @@
 
 在 Tabby 等支持颜色的终端中，引导会逐页切换。窄窗口或长内容会自动转为滚动显示。使用 `NO_COLOR=1 walle chat` 可关闭彩色样式和切屏。
 
+- **明确边界**记录你要求组织遵守的禁令和需先征得同意的事项。直接回车沿用已有约定，首次可暂不补充。文字要求不会自动改变工具权限或触发程序审批。日常反馈可以让组织形成并修订[自己的规则](../README.md#反馈怎样变成组织自己的规则)。
 - **资金安排**默认不设每日 Token 或请求次数上限。指挥官自行决定资金用途、工作节奏和内部预算制度。后台可能用完账户余额。普通填写在本地完成，输入 `?` 可向伙伴咨询，会产生模型用量。
 - **动态岗位并发上限**默认 8，指挥官初始最多同时安排 2 个，可自主调整到上限。伙伴和指挥官各有独立席位。输入 0 可以暂停派发动态岗位。讨论后用 `/limits` 调高或调低上限，无需重启。
 - **每天报备**可输入 `0` 关闭、`1` 选早上 09:00、`2` 选傍晚 18:30，也可输入自定的 `HH:mm`（UTC+8）。首次直接回车默认关闭。用 `walle reports` 查看报告，按需[接入飞书](feishu.md)。
@@ -35,7 +36,7 @@
 | 长期目标 | 让新用户能独立完成安装。上一轮 3 人里只有 1 人独立完成。 |
 | 可用资源 | 安装指南、匿名试用记录，以及每周 20 分钟答疑。 |
 | 反馈来源 | 每周收集一次独立完成率、卡住的步骤和用户原话。 |
-| 硬边界 | 只用匿名材料。购买服务、对外发布或改动线上配置前先征得同意。 |
+| 明确边界 | 只用匿名材料。购买服务、对外发布或改动线上配置前先征得同意。 |
 | 岗位并发 | 回车采用当前建议，可在 `walle limits` 调整。 |
 | 每日报备 | 输入 `2` 选 18:30，或输入 `0` 关闭每日提醒。 |
 
@@ -65,7 +66,7 @@ walle chat
 >
 > 把我们已经达成共识的内容、仍有分歧的地方和建议调整的资源分别列出来。
 
-每条普通消息都会形成一张共享反馈卡。当前对话会等待对应的答复，最多 90 秒，超时后可以查看报告。伙伴会看到近期问答，必要时可回查历史。在对话中输入 `/direction`、`/resources`、`/usage`、`/agents` 或 `/reports` 可在本地查询，输入 `/quit` 退出，后台继续工作。
+每条普通消息都会形成一张共享反馈卡。当前对话会等待对应的答复，最多 90 秒，超时后可以查看报告。伙伴可以明确暂缓，终端会显示原因和可选的复核时间，卡片在看板上继续保留。伙伴会看到近期问答，必要时可回查历史。在对话中输入 `/direction`、`/resources`、`/usage`、`/agents` 或 `/reports` 可在本地查询，输入 `/quit` 退出，后台继续工作。
 
 讨论后用 `/setup` 或 `/limits` 确认约定。更多操作见[常用命令](#常用命令)。`walle stop` 只停止当前服务，取消开机自启用 `sudo systemctl disable --now walle`。
 
@@ -96,6 +97,53 @@ walle chat
 
 对话中用 `/help` 查看命令，`/setup` 修改方向，`/limits` 调整人工预算和并发。
 
+## 能力和凭据
+
+和伙伴讨论新工具、网址和 SOP 时，可以直接引用工作区路径或说明用途。伙伴收到的是普通反馈卡，可以用 `capability` 转交原话或文稿并唤醒指挥官。线索不代表已验证。组织可自行收集新资料或编写工具。
+
+| 想做什么 | VPS 终端命令 |
+| --- | --- |
+| 查看工具、方法和线索 | `walle abilities` 或聊天中输入 `/abilities` |
+| 按名称、ID 或状态查找 | `walle abilities search 关键词` |
+| 查完整说明及变更历史 | `walle abilities read ID` · `walle abilities history ID` |
+| 从第 0 个字符阅读第 2 版资料 | `walle abilities read ID 0 2` |
+| 核对工具声明的变量和状态 | `walle credential list` |
+| 首次绑定或轮换凭据 | `walle credential set 资源ID 变量名` |
+| 撤销本地绑定 | `walle credential remove 资源ID 变量名` |
+
+在源码目录中，把 `walle` 换成 `node walle.ts`。目录、搜索和历史命令末尾可加偏移量。详情、历史及凭据状态均支持 `--json`。凭据只接受本地隐藏输入或单行标准输入，不接收命令行中的明文值。不要把密钥输入 `walle chat`。
+
+例如工具目录名为 `reference`，它的 `resource.json` 显式声明 `"env": ["REFERENCE_TOKEN"]`。运行 `walle credential set reference REFERENCE_TOKEN`，按提示粘贴凭据，再用 `walle credential list` 确认状态。资源 ID 是目录名，能力另起的名字不能用于绑定凭据。新凭据从下一次调用生效。撤销本地绑定不会在服务商处注销密钥，也不会撤销已发出的操作。
+
+## 看板、档案和工作区
+
+在聊天里可用 `/boards`、`/board 看板ID`、`/archive 卡号` 和 `/workspace` 查看。终端示例中的看板 ID、卡号和路径请替换为本组织已有的值。
+
+```bash
+walle boards
+walle board global
+walle board 交付
+walle archive
+walle archive 12
+walle workspace list
+walle workspace search 交接
+walle workspace read "小组自定/交接.md"
+walle workspace history "小组自定/交接.md"
+walle workspace stat "资料/附件.pdf" --json
+walle workspace preview "资料/反馈.csv"
+```
+
+目录、原件和长文可按返回的 `next` 续读。例如 `walle boards 16`、`walle archive list 12`、`walle archive 12 4800 1`（卡号、偏移、归档版本）、`walle workspace read 文件路径 4000`。根目录续页用 `walle workspace list . 偏移`。查阅旧稿时，从 `walle workspace history 文件路径` 复制完整版本号，再运行 `walle workspace read 文件路径 0 版本号`。
+
+可以让伙伴与指挥官讨论「哪些工作需要单独跟进？哪些结果需要保留原件，哪些资料值得整理成文档？」有派工权的岗位按需加载 `task_board` 和 `task_archive`。封存看板保留视图配置，任务仍可推进。归档任务会把原卡移出全部视图。恢复时沿用卡号和展示选择，保留完成或拒绝状态，不重做交付。隐藏只影响展示，岗位仍可按编号查阅。
+
+所有在岗成员均可整理实例下的 `workspace/`。目录和文件名由组织决定。路径相对工作区根目录填写，不能使用链接和 `..`。密钥和个人笔记请分开保管。
+
+- 用 `stat` 查看任意格式文件的字节数和完整 SHA-256 版本。看板在任务下展示最近一次文件回执及版本前缀，`walle board --json` 可查完整的 `cards[].receipts`。
+- 用 `preview` 分段查看大份 UTF-8 文本。按返回的 `next` 执行 `walle workspace preview "资料/反馈.csv" 字节偏移`，避免从多字节字符中间读取。直接读写和追加的小文稿仍限 1 MiB。
+- 通过[外部工具](../resources/README.md#交换文件)处理图片、视频、表格等原件。将相对路径告诉伙伴即可。工具能否解析某种格式取决于它自身的能力。工作区历史可核对交接记录，修改或移动前应核对最新版本，恢复时选择空路径。
+- 岗位用 `workspace` 的 `remove` 移除文件时默认保留可恢复的原件。为释放空间，可显式传入 `archive: false`，仍需提供 `revision`。这会跳过本次原件存档，保留操作记录和已有存档，之后可能无法恢复该文件。
+
 ## 终端显示与对话查询
 
 在 Tabby 等交互终端中直接运行命令，Walle 会按窗口宽度排版。查看状态、看板和报告只读本地记录。`walle balance` 会联网刷新余额。用 `NO_COLOR=1 walle status` 关闭颜色。
@@ -104,7 +152,9 @@ walle chat
 | --- | --- |
 | `walle status` | 后台状态、目标、任务与提醒、今日用量和并发占用 |
 | `walle agents` | 岗位、成员、会话状态和交付关系。连线表示成果交给谁 |
-| `walle board` | 按状态分组的任务、验收要求、最近记录、收件箱与唤醒计划 |
+| `walle board` · `walle boards` · `walle board 看板ID` | 全局看板、目录、指定看板的分组与置顶、任务和关联提醒 |
+| `walle archive` · `walle archive 卡号` | 已归档任务与原始交付 |
+| `walle workspace` · `walle workspace history` | 组织文件、历史版本和关联请求 |
 | `walle reports`、`walle learning` | 最新 10 份报告、环境认知、试验、经验与制度 |
 | `walle usage`、`walle ledger` | 今日用量、累计岗位占比、最近 10 次模型请求和最近 30 笔资源记录 |
 | `walle logs`、`walle channel logs` | 最近 50 条工作日志或 30 条飞书日志，界面时间按 UTC+8 显示 |
@@ -125,7 +175,7 @@ walle channel status --json
 node walle.ts agents --json
 ```
 
-已有的看板、岗位等 JSON 管道保持原格式。默认的非交互输出保留旧命令行为，余额未配置时 `balance --json` 返回 `null`。查询参数错误时，命令以非零状态退出，JSON 错误写到标准错误。`chat`、`config`、`limits` 等需要输入的向导只用于交互，`setup --check --json` 可读当前配置。`join`、`replace` 和 `as` 继续使用原有会话协议，勿分享会话编号。
+带看板 ID 的查询只列该视图内的卡片及相关提醒。无参数 `walle board --json` 保留旧版运行字段，`cards` 遵循全局看板展示选择。查全部流水请用 `walle ledger --json`，查历次模型用量用 `walle usage --json`，查公开汇报用 `walle reports --json`。默认的非交互输出保留旧命令行为，余额未配置时 `balance --json` 返回 `null`。查询参数错误时，命令以非零状态退出，JSON 错误写到标准错误。`chat`、`config`、`limits` 等需要输入的向导只用于交互，`setup --check --json` 可读当前配置。`join`、`replace` 和 `as` 继续使用原有会话协议，勿分享会话编号。
 
 如果安装了 Python 3，可以用下面的命令只输出各张任务卡的编号、状态和标题。
 

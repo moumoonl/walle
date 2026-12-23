@@ -106,7 +106,11 @@ help_text() {
   echo '  walle balance        实时余额、日均消耗与预计可用天数'
   echo '  walle setup          修改目标与报备计划'
   echo '  walle limits         调整并发和可选的 Token 上限'
-  echo '  walle board          共享看板'
+  echo '  walle board [ID]     全局或任务看板，walle boards 查看目录'
+  echo '  walle abilities      能力目录，read ID 看说明，history ID 查历史'
+  echo '  walle credential     list 查看状态，set / remove 资源ID 环境变量名'
+  echo '  walle archive [卡号] 任务档案与原件'
+  echo '  walle workspace      组织工作区，stat 路径 查版本，preview 路径 [字节偏移] 预览文本'
   echo '  walle reports        伙伴报告'
   echo '  walle agents         岗位状态'
   echo '  walle direction      长期约定'
@@ -167,7 +171,7 @@ if [[ $json == yes ]]; then
   case ${1:-help} in
     config|chat|limits|finish) ui_error '交互操作不支持 --json，请使用 walle status --json 查看设置。' ;;
     channel) case ${2:-status} in setup|unpair) ui_error '飞书交互配置不支持 --json。' ;; esac ;;
-    help|-h|--help) printf '%s\n' '{"commands":["status","board","agents","reports","direction","balance","usage","resources","ledger","learning","logs","channel","start","stop","pause","resume","feedback","wake","retry-work","setup","limits","chat","config"]}'; exit 0 ;;
+    help|-h|--help) printf '%s\n' '{"commands":["status","board","boards","archive","workspace","abilities","credential","agents","reports","direction","balance","usage","resources","ledger","learning","logs","channel","start","stop","pause","resume","feedback","wake","retry-work","setup","limits","chat","config"]}'; exit 0 ;;
   esac
 fi
 case ${1:-help} in
@@ -191,7 +195,8 @@ case ${1:-help} in
     systemctl start walle.service
     verify_service ;;
   chat) open_chat ;;
-  setup|limits|balance|reports|direction|agents|resources|usage|board|ledger|learning|pause|resume|retry-work|feedback|wake)
+  credential|abilities) cli "$@" ;;
+  setup|limits|balance|reports|direction|agents|resources|usage|board|boards|archive|workspace|ledger|learning|pause|resume|retry-work|feedback|wake)
     require_config
     cli "$@" ;;
   help|-h|--help) help_text ;;

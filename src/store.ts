@@ -1,6 +1,10 @@
+import { attachHistory, archiveHistory } from './history.ts'
+import { attachCapabilities } from './capabilities.ts'
+import { attachTaskArchive } from './task-archive.ts'
+import { boardPath, identify } from './identity.ts'
 import { flushPublications } from './communication.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { emptyBoard } from './board.ts'
 import type { Board } from './board.ts'
@@ -29,10 +33,24 @@ export function transact<T>(root: string, page: string, edit: (b: Board, db: Dat
       old = read.get()
     }
     const state: Board = old ? JSON.parse(String(old.body)) : emptyBoard()
+    if (!state?.seats?.partner || !state.seats.commander || !Array.isArray(state.cards) || !Array.isArray(state.inbox)) throw Error('看板不完整，停止工作。')
+    attachHistory(state,db)
+    attachTaskArchive(state,db)
+    attachCapabilities(state,db)
+    // 工作班次只会推进下一次到期时间。人的汇报约定、方向、硬限和停机决定由独立入口修改。
+    const policy = () => JSON.stringify([state.paused,state.stopped,state.direction,state.operating,
+      state.alarms.filter(a=>a.purpose==='partner-report').map(a=>[a.id,a.role,a.reason,a.scheduledBy,
+        a.trigger.kind,a.trigger.kind==='daily'?a.trigger.clock:null])])
+    const before = process.env.WALLE_GUARDED==='1' ? policy() : undefined
     const result = edit(state, db)
+    if (before!==undefined && policy()!==before) throw Error('工作进程无权修改人的方向、报备、资源硬限和停机状态。')
+    archiveHistory(state,db)
     flushPublications(db, state)
     const json = JSON.stringify(state)
-    if (!old) db.prepare('INSERT INTO board VALUES (1,?,?)').run(page, json)
+    if (!old) {
+      db.prepare('INSERT INTO board VALUES (1,?,?)').run(page, json)
+      db.exec('UPDATE organization SET started=1 WHERE id=1')
+    }
     else if (json !== old.body) db.prepare('UPDATE board SET body=? WHERE id=1').run(json)
     const pending = pendingMemory(state)
     if (pending) db.prepare('INSERT INTO memory_outbox VALUES (1,?)').run(pending)
@@ -47,10 +65,11 @@ export function transact<T>(root: string, page: string, edit: (b: Board, db: Dat
 // 通信投递与模型、记忆交付独立。文件交付故障时仍可发送已入队消息。
 export function database<T>(root: string, edit: (db: DatabaseSync) => T): T {
   const dir = join(root, '.walle')
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const db = new DatabaseSync(join(dir, 'board.sqlite'))
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const db = new DatabaseSync(boardPath(root))
   try {
     db.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE')
+    identify(root,db)
     const result = edit(db)
     db.exec('COMMIT')
     return result

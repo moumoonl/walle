@@ -4,22 +4,28 @@ import type { contextUsage } from './context-usage.ts'
 import type { learningView } from './learning.ts'
 import type { balanceView } from './resources/balance.ts'
 import type { catalog } from './resources/gateway.ts'
-import type { LedgerEntry } from './resources/types.ts'
+import type { FileRef, LedgerEntry, Receipt } from './resources/types.ts'
 import { accent, bar, block, bold, clean, count, heading, muted, section, stamp, success, table, warn } from './terminal.ts'
 
 type Resources = ReturnType<typeof catalog>
 type Account = ReturnType<typeof balanceView>
 type Roster = ReturnType<typeof agentStatus>
 type Usage = ReturnType<typeof contextUsage> & { today: Resources['model']['meter'] & { day: string, tokenTarget: number | null } }
+type WorkspaceEntry = {
+  path: string, kind?: string, bytes?: number, destination?: string,
+  revision?: string, excerpt?: string, requestId?: string
+} & ({op?: undefined} | {op: string, actor: string, status: string, at: string})
 const roleName = (role: string) => role === 'commander' ? '指挥官' : role === 'partner' ? '伙伴' : role === 'human' ? '你' : clean(role)
 const stages: Record<Stage, string> = {
   active: '进行中', review: '待验收', waiting: '等待中', ready: '待领取', suggested: '待决策', done: '已完成', declined: '已拒绝',
 }
 const phases = new Map(Object.entries({
   idle: '空闲', running: '工作中', queued: '已排队', suspended: '已挂起', manual: '手动会话',
-  paused: '已暂停', stopped: '已停止', failed: '失败', limited: '受限', expired: '会话过期',
+  deferred: '已暂缓', paused: '已暂停', stopped: '已停止', failed: '失败', limited: '受限', expired: '会话过期',
   waiting_resource: '等待资源', waiting_slot: '等待空位', waiting_funds: '等待充值',
   ok: '成功', granted: '已授权', reserved: '已预留', revoked: '已撤销', denied: '拒绝', unknown: '结果未知',
+  disabled:'已停用', offered:'待研究', retired:'已淘汰', changed:'版本已变', missing:'未提供',
+  configured:'已配置', environment:'环境提供', removed:'已移除',
   ready: '已就绪', unconfigured: '未配置', error: '错误', active: '运行中', inactive: '未运行',
 }))
 const state = (name: string) => phases.get(name) ?? clean(name)
@@ -31,29 +37,54 @@ const capacity = (p: Roster['parallelism']) => lines(
   '并发上限 ' + p.max + '  ·  可用 ' + p.available + '  ·  排队 ' + p.queued.length,
 )
 
-export function showBoard(b: Board) {
-  const cards = b.cards
-  const groups = (Object.keys(stages) as Stage[]).map(stage => {
-    const group = cards.filter(c => c.stage === stage)
+function filesOnCard(receipts?: Receipt[]) {
+  const last=receipts?.findLast(r=>r.inputs?.length || r.outputs?.length)
+  if (!last) return ''
+  const files=(label:string,items?:FileRef[])=>(items??[]).map(f=>
+    label+'  '+clean(f.path)+'  ·  '+count(f.bytes)+' 字节  ·  '+muted(clean(f.revision.slice(0,12))))
+  return lines('最近文件回执  '+clean(last.resource)+'  ·  '+state(last.status)+
+    (last.status==='ok'?'':' '+clean(last.code))+'  ·  '+clean(last.id),
+    ...files('输入',last.inputs),...files('产出',last.outputs))
+}
+
+export function showBoard(b: Board & {view?:ReturnType<typeof import('./panels.ts').panelMeta>}) {
+  const { cards,view } = b
+  const id=view?.id??'global'
+  const sections=new Map<string,Board['cards']>()
+  const custom=cards.some(c=>c.panels?.[id]?.pin || c.panels?.[id]?.group)
+  if (!custom) for (const stage of Object.keys(stages) as Stage[]) sections.set(stages[stage],[])
+  for (const card of cards) {
+    const slot=card.panels?.[id]
+    const label=(slot?.pin?'置顶 · ':'') + (slot?.group||stages[card.stage])
+    if (!sections.has(label)) sections.set(label,[])
+    sections.get(label)!.push(card)
+  }
+  const groups = [...sections].map(([title,group]) => {
     if (!group.length) return ''
-    return section(stages[stage] + '  ' + group.length, group.map(c => {
+    return section(clean(title) + '  ' + group.length, group.map(c => {
       const last = c.notes.at(-1)
-      return lines(bold('#' + c.id + '  ' + clean(c.title)) + '  ·  ' + roleName(c.role) + muted('  v' + c.rev),
+      return lines(bold('#' + c.id + '  ' + clean(c.title)) + '  ·  ' + roleName(c.role) + muted('  v' + c.rev) +
+        (c.panels?.[id]?.group ? '  ·  '+stages[c.stage] : ''),
         c.criteria && '验收  ' + clean(c.criteria),
         c.pendingResource && '等待  ' + clean(c.pendingResource),
-        last && '最近  ' + roleName(last.by) + '  ' + clean(last.text))
+        filesOnCard(c.receipts),
+        c.deferred && warn('暂缓  '+clean(c.deferred.reason)+(c.deferred.until?'  ·  '+clean(c.deferred.until):'  ·  未定时间')),
+        last && last.action!=='defer' && '最近  ' + roleName(last.by) + '  ' + clean(last.text))
     }).join('\n\n'))
   })
-  return lines(heading('共享看板'), b.direction && block(bold(clean(b.direction.goal))),
+  return lines(heading(view ? clean(view.title)+(view.archived?' · 已封存':'') : '共享看板'),
+    view && muted('  '+clean(id)+'  ·  v'+view.version+'  ·  '+(view.mode==='manual'?'手动收录':'默认全部')),
+    b.direction && block(bold(clean(b.direction.goal))),
+    view?.summary && section('看板摘要',clean(view.summary)),
     '  ' + (b.stopped ? warn('已停止') : b.paused ? warn('已暂停') : '工作开放') + '  ·  ' + cards.length + ' 张卡片  ·  ' + b.inbox.length + ' 条提醒  ·  ' + b.alarms.length + ' 个计划',
-    !cards.length && empty('暂无任务。通过 walle chat 向伙伴补充目标或反馈。'), ...groups,
+    !cards.length && empty('此视图暂无任务。用 walle boards 查看其他看板。'), ...groups,
     !!b.inbox.length && section('收件箱', b.inbox.map(n => '#' + n.id + '  ' + roleName(n.role) + '  ' + clean(n.reason) +
       (n.workError ? warn('  ' + clean(n.workError.reason)) : '')).join('\n')),
     !!b.alarms.length && section('唤醒计划 · UTC+8', b.alarms.map(({ id, role, trigger: t, reason }) => {
       const when = t.kind === 'daily' ? '每天 ' + t.clock : t.kind === 'at' ? stamp(new Date(t.due).toISOString()) :
         t.kind === 'when' ? '#' + t.card + ' ' + stages[t.stage] : t.kind === 'report' ? roleName(t.from) + ' 交付' : t.event
       return '#' + id + '  ' + roleName(role) + '  ·  ' + clean(when) + '  ' + clean(reason)
-    }).join('\n')), empty('完整卡片、历史记录和回执可用 walle board --json 查看。'))
+    }).join('\n')), empty('查看原卡用 walle board '+clean(id)+' --json，已归档任务用 walle archive。'))
 }
 
 // 交付目标由岗位契约决定。环和断开的成员也必须显示，每个席位只展开一次。
@@ -113,12 +144,27 @@ export function metering({ model, parallelism, warnings }: Resources) {
     ...warnings.filter(w => !model.account || (!w.startsWith('余额缺失') && !w.startsWith('等待 DeepSeek'))).map(w => warn('! ' + clean(w))))
 }
 
+function storage(disk:Resources['disk']) {
+  if (!disk) return ''
+  if (!disk.usedBytes) return section('磁盘', '暂时无法读取所在卷。')
+  const size=(n:number)=>Math.abs(n)>=2**30 ? (n/2**30).toFixed(2)+' GiB' : (n/2**20).toFixed(2)+' MiB'
+  const used=disk.usedBytes
+  return section('磁盘 · 所在卷',lines(
+    '可用 '+size(disk.availableBytes)+' / '+size(disk.totalBytes)+'  ·  '+stamp(disk.sampledAt),
+    '恢复副本 '+size(used.recovery)+'  ·  看板 '+size(used.board)+'  ·  记忆 '+size(used.memory)+'  ·  工作区 '+size(used.workspace??0),
+    '本地日志 '+size(used.logs)+'  ·  临时文件 '+size(used.temporary)+'  ·  额外保留 '+disk.extraBuilds+' 版',
+    disk.volumeGrowthBytesPerDay==null ? '增长趋势等待更多采样' : '全卷日均净增长 '+size(disk.volumeGrowthBytesPerDay)+
+      (disk.estimatedDaysFree==null?'':'  ·  预计可用 '+disk.estimatedDaysFree+' 天'),
+    disk.partial && warn('部分目录未计入统计。')))
+}
+
 function resources(r: Resources) {
   return lines(heading('资源与授权'), block(clean(r.model.name) + '  ·  ' + state(r.model.status) + '\n' + metering(r)),
+    storage(r.disk),
     section('可用工具 · 授权另计', table(['资源', '类别', '状态', '已用 / 日限', '能力'], r.tools.map(t =>
-      [t.id, t.external ? '外部' : '模拟', state(t.status), t.used + ' / ' + t.dailyLimit, t.capabilities.join('、')]))),
+      [t.id, t.external ? '外部' : '模拟', state(t.status), t.used + ' / ' + (t.dailyLimit??'不限'), t.capabilities.join('、')+('files' in t && t.files?' · 文件':'')]))),
     section('岗位授权', table(['岗位', '成员', '资源', '能力', '上限'], r.grants.map(g =>
-      [roleName(g.role), g.member, g.resource, g.capability, String(g.limit)]))))
+      [roleName(g.role), g.member, g.resource, g.capability, g.limit===null?'共享':String(g.limit)]))))
 }
 
 function usage(u: Usage) {
@@ -149,7 +195,7 @@ function direction(d: Board['direction']) {
   return lines(heading('长期约定'), d ? lines(block(bold(clean(d.goal))),
     section('成果与反馈', lines('价值判断  ' + clean(d.value), '反馈来源  ' + clean(d.feedback ?? '待讨论'), '汇报重点  ' + clean(d.reportFocus ?? '待讨论'))),
     section('资源与边界', lines('可用资源  ' + clean(d.resources), '环境管理  ' + clean(d.environment ?? '待讨论'),
-      '硬性边界  ' + clean(d.boundaries), '风险取舍  ' + clean(d.risks))),
+      '明确边界  ' + clean(d.boundaries), '风险取舍  ' + clean(d.risks))),
     empty('更新于 ' + stamp(d.at) + '（UTC+8）  ·  walle setup 修改约定')) : empty('尚未约定目标。运行 walle chat 开始。'))
 }
 
@@ -183,6 +229,62 @@ export function display(action: string, text: string): string {
     case 'direction': return direction(JSON.parse(text))
     case 'reports': return reports(JSON.parse(text))
     case 'board': return showBoard(JSON.parse(text))
+    case 'boards': {
+      const {entries,next}=JSON.parse(text)
+      return lines(heading('看板目录'),...entries.map((p:ReturnType<typeof import('./panels.ts').panelMeta> & {count:number})=>
+        section(clean(p.title)+'  ·  '+clean(p.id)+'  v'+p.version,
+          lines((p.archived?'已封存  ·  ':'')+p.count+' 张卡片',p.summary?clean(p.summary):''))),
+        next!=null && empty('下一页  walle boards '+next))
+    }
+    case 'archive': {
+      const data=JSON.parse(text)
+      if (!data.entries) return lines(heading('任务档案  #'+data.card+'  ·  第 '+data.version+' 版'),
+        section(clean(data.title),clean(data.reason)+'  ·  '+clean(data.member)+'  ·  '+stamp(data.at)),
+        block(clean(data.text)),data.next!=null && empty('续读  walle archive '+data.card+' '+data.next+' '+data.version))
+      return lines(heading('任务档案'),!data.entries.length && empty('暂无归档任务。'),
+        ...data.entries.map((r:Record<string,string>)=>section('#'+r.card+'  '+clean(r.title),
+          clean(r.reason)+'  ·  '+clean(r.member)+'  ·  '+stamp(r.at))),
+        data.next!=null && empty('下一页  walle archive list '+data.next))
+    }
+    case 'workspace': {
+      const data=JSON.parse(text)
+      const entries=data.entries??[]
+      return lines(heading('组织工作区'+(data.path?'  /  '+clean(data.path):'')),
+        data.bytes!=null && block(lines('文件大小  '+count(data.bytes)+' 字节',
+          data.revision && 'SHA-256  '+clean(data.revision),
+          data.offset!=null && '预览起点  '+count(data.offset)+' 字节')),
+        data.text!==undefined ? block(clean(data.text)) : data.bytes==null && !entries.length && empty('暂无记录。'),
+        ...entries.map((e:WorkspaceEntry)=>block(lines(
+          e.op ? clean(e.actor)+'  '+clean(e.op)+'  ·  '+clean(e.status)+'  '+stamp(e.at) : '',
+          clean(e.path)+(e.kind==='directory'?'/':'')+(e.destination?' → '+clean(e.destination):''),
+          e.bytes!=null && count(e.bytes)+' 字节',
+          e.requestId && muted('请求 '+clean(e.requestId)),
+          e.revision && muted('版本 '+clean(e.revision)),
+          e.excerpt && clean(e.excerpt)))),
+        data.next!=null && empty(data.offset!=null?'继续预览时在路径后加字节偏移 '+data.next :
+          '继续读取时在路径或搜索词后加偏移 '+data.next+'，根目录用 .'))
+    }
+    case 'credential': {
+      const data=JSON.parse(text)
+      const rows=data.entries??[data]
+      return lines(heading('本地凭据'),rows.length?table(['资源','变量名','状态'],
+        rows.map((r:Record<string,string>)=>[clean(r.resource),clean(r.key),r.status==='stale'?'待重新绑定':state(r.status)])):
+        empty('当前没有资源声明凭据。'),empty('仅显示绑定状态。请勿向聊天或工作区粘贴凭据。'))
+    }
+    case 'abilities': {
+      const data=JSON.parse(text)
+      const info=(c:Record<string,string>)=>lines(
+        clean(c.id)+'  ·  v'+c.version+'  ·  '+(c.state==='active'?'在用':state(c.state))+
+          (c.availability && c.availability!==c.state?'  ·  '+state(c.availability):'')+
+          (c.origin==='host'?'  ·  宿主提供':c.origin==='partner'?'  ·  伙伴转交':'  ·  组织'),
+        c.resource && '外部资源  '+clean(c.resource),c.program && '组织程序  '+clean(c.program),
+        c.op && clean(c.op)+'  '+clean(c.by)+'  '+stamp(c.at), c.reason && clean(c.reason))
+      if (!data.entries) return lines(heading(clean(data.title)),block(info(data)),data.text && section('说明',clean(data.text)),
+        data.next!=null && empty('续读  walle abilities read '+clean(data.id)+' '+data.next+' '+data.version))
+      return lines(heading(data.total===undefined?'能力历史':'能力目录'),!data.entries.length && empty('没有匹配的记录。'),
+        ...data.entries.map((c:Record<string,string>)=>section(clean(c.title),info(c))),
+        data.next!=null && empty('下一页偏移 '+data.next),empty('walle abilities read ID 读说明  ·  history ID 查依据'))
+    }
     case 'resources': return resources(JSON.parse(text))
     case 'usage': return usage(JSON.parse(text))
     case 'ledger': return ledger(JSON.parse(text))

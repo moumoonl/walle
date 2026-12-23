@@ -1,13 +1,15 @@
 import { has } from './contracts.ts'
 import type { Board } from './board.ts'
-import { currentRules } from './context.ts'
+import { currentRules, directRule, rulePhase } from './context.ts'
 import type { captureMemory, Entries, JournalPatches } from './delivery.ts'
-import { memoryRevision, readMemory } from './memory.ts'
+import { blankJournal, type Journal, type MemoryDocument, memoryRevision, missingJournal, readMemory } from './memory.ts'
 import { archiveNote } from './notes.ts'
+import { fullHistory } from './history.ts'
+import { archivedTask } from './task-archive.ts'
 import type { Receipt, TokenUsage } from './resources/types.ts'
 
 type Snapshot = ReturnType<typeof captureMemory>
-type Journals = Pick<Snapshot, 'environment' | 'experiments' | 'history'>
+type Journals = Pick<Snapshot, 'environment' | 'experiments' | 'history'> & Partial<Pick<Snapshot, 'self' | 'knowledge'>>
 type Stamp = { at: string, by: string }
 type Evidence = { kind: 'usage', ref: string, role: string, at: string, usage: TokenUsage, signalId: number } |
   { card: number, rev: number, title: string, signalId: number } & (
@@ -37,14 +39,14 @@ function present(text: unknown): text is string {
   return typeof text === 'string' && !!text.trim() && !text.includes('\0')
 }
 
-// 只接受看板上已有的原件。成员的留言、交付说明和模型生成的文字都不能替代回执或人的原话。
+// 从活跃卡或归档原件提取。成员的留言、交付说明和模型生成的文字都不能替代回执或人的原话。
 function evidence(b: Board, [, , id, kind, ref]: string[]): Evidence {
   if (kind === 'usage') {
-    const entry = b.resources?.ledger.find(r => r.resource === 'llm' && 'usage:' + r.id === id)
-    requireThat(entry?.status === 'ok' && entry.usage && entry.usageSignal, '请引用已结算、带用量和反馈序号的模型请求。')
+    const entry = b.resources?.ledger.find(r => 'usage:' + r.id === id) ?? fullHistory(b).ledger.find(r => 'usage:' + r.id === id)
+    requireThat(entry?.resource === 'llm' && entry.status === 'ok' && entry.usage && entry.usageSignal, '请引用已结算、带用量和反馈序号的模型请求。')
     return { kind, ref:id, role:entry.role, at:entry.at, usage:entry.usage, signalId:entry.usageSignal }
   }
-  const card = b.cards.find(c => String(c.id) === id)
+  const card = b.cards.find(c => String(c.id) === id) ?? (/^[1-9]\d*$/.test(id) ? archivedTask(b,Number(id)) : undefined)
   requireThat(card, '找不到反馈卡。')
   const base = { card: card.id, rev: card.rev, title: card.title }
   if (kind === 'human') {
@@ -59,7 +61,7 @@ function evidence(b: Board, [, , id, kind, ref]: string[]): Evidence {
       events: events.map(({ at, by, action }) => ({ at, by, action })) }
   }
   const receipt = card.receipts?.find(r => r.id === ref)
-  const entry = b.resources?.ledger.find(row => row.id === ref)
+  const entry = b.resources?.ledger.find(row => row.id === ref) ?? fullHistory(b).ledger.find(row => row.id === ref)
   requireThat(kind === 'receipt' && receipt && entry && entry.card === card.id &&
     entry.member === receipt.member && entry.role === receipt.role && entry.at === receipt.at &&
     entry.resource === receipt.resource && entry.capability === receipt.capability &&
@@ -141,23 +143,54 @@ function apply(state: State, { action, at, by, source }: Event) {
   } else throw Error('未知的学习记录。')
 }
 
-function readState(docs: Journals) {
+// 每份日志只缓存最近一版。精确比较正文，读取新版本或人工修复后立即失效。
+const cache = new Map<Journal, { text:string, state:State }>()
+function replay(key: Journal, text: string) {
+  const found = cache.get(key)
+  if (found?.text === text) return found.state
   const state: State = { environment: new Map(), experiments: new Map(), lessons: new Map() }
-  for (const key of ['environment', 'experiments'] as const) {
-    const lines = docs[key].text.split(/^## .+$/m)[1].split(/\r?\n/)
-    for (const [i, line] of lines.entries()) {
-      if (!line.trim()) continue
-      try {
-        if (!line.startsWith('- ')) throw Error()
-        const event: Event = JSON.parse(line.slice(2))
-        if ((event.action[0] === 'observe') !== (key === 'environment')) throw Error()
-        apply(state, event)
-      } catch {
-        throw Error(key + '.md 记录分区第 ' + (i + 1) + ' 行无效，请检查原始记录。')
-      }
+  const lines = text.split(/^## .+$/m)[1].split(/\r?\n/)
+  for (const [i, line] of lines.entries()) {
+    if (!line.trim()) continue
+    try {
+      if (!line.startsWith('- ')) throw Error()
+      const event: Event = JSON.parse(line.slice(2))
+      if ((event.action[0] === 'observe') !== (key === 'environment')) throw Error()
+      apply(state, event)
+    } catch {
+      throw Error(key + '.md 记录分区第 ' + (i + 1) + ' 行无效，请检查原始记录。')
     }
   }
+  cache.set(key,{ text, state })
   return state
+}
+
+function readState(docs: Journals) {
+  const { environment } = replay('environment',docs.environment.text)
+  const { experiments, lessons } = replay('experiments',docs.experiments.text)
+  return { environment, experiments, lessons }
+}
+
+// 只对自动工作的可选日志降级。人工检查、写入和待交付事务仍须校验原件。
+export function captureJournal(root:string, key:Journal, tolerant:boolean, history:string): MemoryDocument {
+  if (!tolerant) return readMemory(root,key)
+  try {
+    const doc = readMemory(root,key)
+    // 两份日志都丢失与旧项目从未创建日志无法区分。仅允许人工确认后初始化。
+    if (doc.revision === missingJournal) throw Error()
+    const state = replay(key,doc.text)
+    if (key === 'experiments') for (const rule of currentRules(history).values()) {
+      const {ref} = basis(rule.reason)
+      if (ref && rule.phase === '采纳') {
+        const lesson = state.lessons.get(ref)
+        if (!lesson || lesson.retired) throw Error()
+      }
+    }
+    return doc
+  } catch {
+    return { text:blankJournal(key), revision:'unavailable',
+      warning:key + '.md 缺失、损坏或引用不一致。已隔离读写，保留原件，请运行 walle check local 核对。' }
+  }
 }
 
 function nextId(prefix: string, items: Map<string, unknown>) {
@@ -176,11 +209,11 @@ export function checkManualHistory(before: string, after: string, role: string) 
   const changed = currentRules(after)
   for (const [id, row] of changed) {
     const previous = old.get(id)
-    if (previous?.phase === row.phase) continue
+    if (previous?.phase === row.phase && previous.reason === row.reason && previous.decision === row.decision) continue
     requireThat(role === 'commander' || (role === 'partner' && ['提议', '撤回', '废止'].includes(row.phase)),
       '当前席位不能手动修改制度。')
-    requireThat(!basis(previous?.reason ?? '').ref && !basis(row.reason).ref,
-      '请通过 learn 更新绑定试验的制度。')
+    requireThat(![previous?.reason ?? '',row.reason].some(reason=>basis(reason).ref || directRule(reason)),
+      '请通过 learn 更新绑定试验的制度或提交带署名的决定。')
   }
 }
 export function readJournals(root: string): Journals {
@@ -200,9 +233,11 @@ export function learningView(docs: Journals) {
   for (const [id, rule] of rules) {
     const { ref, baseline } = basis(rule.reason)
     if (ref) handled.add(ref)
-    if (rule.phase === '采纳' && ref) {
+    if (rule.phase === '采纳' && ref && !docs.experiments.warning) {
       requireThat(lessons.has(ref) && !lessons.get(ref)?.retired, '现行制度引用了缺失或已归档的经验。')
       adopted[id] = ref
+    } else if (rule.phase === '采纳' && directRule(rule.reason)) {
+      adopted[id] = '自主决定'
     }
     const x = ref && experiments.get(lessons.get(ref)?.experiment ?? ref)
     if (x && x.share && (rule.phase === '采纳' || (rule.phase === '试行' && !x.result))) {
@@ -213,7 +248,9 @@ export function learningView(docs: Journals) {
         result: ref && experiments.get(ref)?.result })
     }
   }
-  return {
+  const warnings = [docs.environment.warning,docs.experiments.warning,docs.self?.warning,docs.knowledge?.warning].filter(Boolean)
+  return structuredClone({
+    warnings:warnings.length ? warnings : undefined,
     next: { environment: nextId('E', environment), experiment: nextId('X', experiments),
       lesson: nextId('K', lessons), rule: nextId('R', rules) },
     environment: [...environment.values()].filter(x => x.kind !== '归档'),
@@ -226,7 +263,7 @@ export function learningView(docs: Journals) {
       return { ...x, result: trial.result, sources: trial.feedback.map(origin) }
     }),
     pendingRules, adopted, sharing,
-  }
+  })
 }
 
 export function learningRevision(memory: Snapshot, board: Board) {
@@ -237,18 +274,23 @@ export function learningRevision(memory: Snapshot, board: Board) {
 export function prepareLearning(b: Board, role: string, memory: Snapshot, actions: string[][], entries: Entries, now: number) {
   const patches: JournalPatches = {}
   const notes = { ...entries }
+  for (const key of ['self','knowledge'] as const) {
+    if (notes[key] && memory[key].warning) throw new LearningError(memory[key].warning)
+  }
   const changes = actions.filter(a => operations.has(a[0]))
   const rest = actions.filter(a => !operations.has(a[0]))
   if (!changes.length) return { patches, entries: notes, actions: rest }
   requireThat(!rest.some(a => a[0] === 'use'), '资源申请必须单独提交。')
-  const state = readState(memory)
+  const current = readState(memory)
+  const state = changes.some(([op])=>op !== 'rule' && op !== 'archive') ? structuredClone(current) : current
   const rules = currentRules(memory.history.text)
   const by = b.seats[role].member
   const at = new Date(now).toISOString()
   const commander = has(b, role, 'govern')
   const fixed = commander || role === 'partner'
   for (const action of changes) {
-    const [op, id, phase, ref, decision] = action
+    const [op, keyOrId, phase, ref, decision] = action
+    const id = op === 'rule' && keyOrId === 'auto' ? nextId('R',rules) : keyOrId
     requireThat(action.every(present), '学习动作缺少内容。')
     if (op === 'archive') {
       requireThat(action.length === 4 && (id === 'self' || (id === 'knowledge' && commander)),
@@ -260,36 +302,44 @@ export function prepareLearning(b: Board, role: string, memory: Snapshot, action
     requireThat(fixed, '执行岗修改组织学习记录需要 govern 职权。')
     if (op === 'rule') {
       requireThat((commander || phase === '提议') && action.length === 5 && /^R[1-9]\d{0,8}$/.test(id) &&
-        !/[｜\r\n\u2028\u2029]|<\/?(?:content|page|b)\b|\*\*/i.test(decision), '制度动作越权或文本格式错误。')
+        ![phase,ref,decision].some(text => /[｜\r\n\u2028\u2029]|<\/?(?:content|page|b)\b|\*\*/i.test(text)),
+        '制度动作越权或文本格式错误。')
       const prior = rules.get(id)
-      const { ref: original, baseline } = basis(prior?.reason ?? '')
-      const trial = state.experiments.get(ref)
-      if (phase === '提议' || phase === '试行') {
-        requireThat(trial && !trial.result && !trial.feedback.length && (!original || original === ref),
-          '请在记录反馈前，用同一进行中的试验提议和试行。')
-      } else if (phase === '采纳') {
-        const lesson = state.lessons.get(ref)
-        requireThat(lesson && !lesson.retired && lesson.experiment === original &&
-          state.experiments.get(lesson.experiment)?.result?.verdict === '支持',
-        '采纳需要本次试行得到支持的有效经验。')
-        requireThat(prior?.phase === '试行' && baseline !== undefined &&
-          state.experiments.get(lesson.experiment)!.feedback.some(s => usable(s) && s.signalId > baseline),
-        '采纳前至少需要一条试行后产生的有效反馈，旧资料只作对照。')
-      } else {
-        requireThat((phase === '撤回' || phase === '废止') && trial, '撤回或废止请引用试验并说明原因。')
+      const direct = /^依据 \S/.test(ref)
+      const reason = at + ' · ' + by + ' · ' + ref + (!direct && phase === '试行' ? ' · 起点' + (b.feedbackSequence ?? 0) : '')
+      const status = rulePhase(prior?.phase ?? '初始',phase,reason)
+      requireThat(status, '制度阶段与当前状态不符。可提供实际依据直接采纳，或按试验协议更新。')
+      // 自主决定只记录署名和出处。明确引用试验时才校验试验协议。
+      if (!direct) {
+        if (memory.experiments.warning) throw new LearningError(memory.experiments.warning)
+        const { ref: original, baseline } = basis(prior?.reason ?? '')
+        const trial = state.experiments.get(ref)
+        if (phase === '提议' || phase === '试行') {
+          requireThat(trial && !trial.result && !trial.feedback.length && (!original || original === ref),
+            '请在记录反馈前，用同一进行中的试验提议和试行。')
+        } else if (phase === '采纳') {
+          const lesson = state.lessons.get(ref)
+          requireThat(lesson && !lesson.retired && lesson.experiment === original &&
+            state.experiments.get(lesson.experiment)?.result?.verdict === '支持',
+          '采纳需要本次试行得到支持的有效经验。')
+          requireThat(prior?.phase === '试行' && baseline !== undefined &&
+            state.experiments.get(lesson.experiment)!.feedback.some(s => usable(s) && s.signalId > baseline),
+          '采纳前至少需要一条试行后产生的有效反馈，旧资料只作对照。')
+        } else {
+          requireThat((phase === '撤回' || phase === '废止') && trial, '撤回或废止请引用试验并说明原因。')
+        }
       }
-      // 最终由 checkNote 复用已有的提议、试行、采纳、撤回与废止顺序校验。
-      const reason = at + ' · ' + by + ' · ' + ref + (phase === '试行' ? ' · 起点' + (b.feedbackSequence ?? 0) : '')
       const rows = patches.rules ??= []
       rows.push([id, phase, reason, decision].join('｜'))
-      rules.set(id, { phase, decision, reason })
+      rules.set(id, { phase:status, decision, reason })
       continue
     }
+    const key = op === 'observe' ? 'environment' : 'experiments'
+    if (memory[key].warning) throw new LearningError(memory[key].warning)
     if (op === 'forget') requireThat(commander, '归档组织经验需要 govern 职权。')
     const event: Event = { at, by, action }
     if (op === 'evidence') event.source = evidence(b, action)
     apply(state, event)
-    const key = op === 'observe' ? 'environment' : 'experiments'
     const rows = patches[key] ??= []
     // Unicode 行分隔符也可能在 Markdown 中产生额外标题，必须作为 JSON 字符转义。
     rows.push('- ' + JSON.stringify(event).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029'))

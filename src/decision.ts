@@ -20,6 +20,12 @@ export type Decision = {
   summary: string, actions: string[][], memory: Entries, next: string[][]
   balance?: true
   lookup?: import('./information.ts').Lookup
+  capability?: import('./capabilities.ts').CapabilityRequest
+  panel?: import('./panels.ts').PanelRequest
+  taskArchive?: import('./task-archive.ts').ArchiveRequest
+  workspace?: import('./workspace.ts').WorkspaceRequest
+  archive?: { kind: 'role' | 'incident', id?: string, offset?: number }
+  closeUnknown?: { id: string, reason: string }
   links?: { goal?: number, dependsOn?: number[] }
   improvement?: string
   program?: import('./programs.ts').ProgramRequest
@@ -27,7 +33,7 @@ export type Decision = {
 }
 type List = 'actions' | 'next'
 const direct = ['contract','playbook','emit','suggest', 'trial', 'create', 'revise', 'retire', 'task', 'grant', 'revoke', 'parallel', 'suspend', 'resume']
-const cards = ['reply', 'note', 'accept', 'decline', 'assign', 'submit', 'hold', 'release', 'approve', 'reopen']
+const cards = ['reply', 'defer', 'note', 'accept', 'decline', 'assign', 'submit', 'hold', 'release', 'approve', 'reopen']
 const controls = ['boot', 'cancel', 'limit', 'wake', 'retry-work']
 const names = {
   actions: new Set([...direct, ...cards, 'use', 'report', 'tell', 'observe', 'experiment', 'evidence', 'conclude', 'lesson', 'forget', 'rule', 'archive']),
@@ -70,7 +76,7 @@ export function parseDecision(raw: string): Decision {
   const actions = tuples(d.actions)
   const next = tuples(d.next, 'next')
   const use = actions.findIndex(row => row[0] === 'use')
-  if (use >= 0 && (actions.length !== 1 || actions[use].length !== 5 || next.length)) {
+  if (use >= 0 && (actions.length !== 1 || ![5,6].includes(actions[use].length) || next.length)) {
     throw new DecisionError('actions', use, actions[use], '资源申请')
   }
   return { summary: d.summary, actions, next, memory: d.memory }
@@ -83,18 +89,22 @@ export function applyDecision(root: string, b: Board, sid: string, d: Decision, 
   let toolResult: Receipt | PendingProgram | undefined
   const reports: string[] = []
   const messages: { to: string, text: string }[] = []
-  if (!has(b,role,'schedule') && d.next.length && !(has(b,role,'link') && d.next.every(a => ['wake','retry-work'].includes(a[0] === 'for' ? a[2] : a[0])))) throw new DecisionError('next', 0, d.next[0], '岗位权限')
+  if (!has(b,role,'schedule')) for (const [i, plan] of d.next.entries()) {
+    if (role === 'partner' && plan[0] === 'for' && plan[1] === 'commander' && plan[2] === 'wake') continue
+    if (has(b,role,'link') && ['wake','retry-work'].includes(plan[0] === 'for' ? plan[2] : plan[0])) continue
+    throw new DecisionError('next', i, plan, '岗位权限')
+  }
   const seen = new Set(b.cards.map(c => String(c.id)))
   const run = (...args: string[]) => staffedChange(root, b, ['as', sid, ...args], now, true, resources)
   function action([op, ...args]: string[]) {
     if (op === 'use') {
-      const [id, resource, capability, text] = args
+      const [id, resource, capability, text, ...files] = args
       const card = b.cards.find(c => String(c.id) === id)
-      if (d.actions.length !== 1 || d.next.length || args.length !== 4 || !card || card.stage !== 'ready') {
+      if (d.actions.length !== 1 || d.next.length || ![4,5].includes(args.length) || !card || card.stage !== 'ready') {
         throw Error('资源申请必须单独提交并关联待办卡。')
       }
       const prior = card.receipts?.at(-1)
-      const receipt = run('use', id, String(card.rev), resource, capability, text) as Receipt | PendingProgram
+      const receipt = run('use', id, String(card.rev), resource, capability, text, ...files) as Receipt | PendingProgram
       toolResult = receipt
       if ('pending' in receipt) return
       // 只把结果交回当前申请岗。连续失败时停止自动接续，避免模型循环重试。
@@ -111,14 +121,14 @@ export function applyDecision(root: string, b: Board, sid: string, d: Decision, 
     } else if (direct.includes(op)) {
       run(op, ...args)
     } else {
-      const [id, text] = args
+      const [id, ...values] = args
       const c = b.cards.find(c => String(c.id) === id)
-      if (!seen.has(id) || !c || args.length !== 2 || !cards.includes(op)) {
+      if (!seen.has(id) || !c || !cards.includes(op) || (values.length !== 1 && !(op === 'defer' && values.length === 2))) {
         throw Error('未知动作或卡片。')
       }
       if (op === 'submit' || op === 'hold') run('claim', id, String(c.rev))
-      run(op, id, String(c.rev), text)
-      if (op === 'reply') reports.push(text)
+      run(op, id, String(c.rev), ...values)
+      if (op === 'reply') reports.push(values[0])
     }
   }
   function schedule(plan: string[]) {

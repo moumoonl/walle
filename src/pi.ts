@@ -3,7 +3,7 @@ import { createAssistantMessageEventStream, type AssistantMessage, type JsonObje
 import type { Board } from './board.ts'
 import type { Decision } from './decision.ts'
 import type { ModelInput, ResourceResult, ToolCall, ToolExchange } from './resources/types.ts'
-import { roleTools } from './role-tools.ts'
+import { roleTools, toolSelection } from './role-tools.ts'
 
 // 仅用于旧的离线脚本协议。原生请求由 projectBrief 选择卡片并绑定可写版本。
 // 这是可见上下文的字符软目标，计费和 Token 硬上限始终由模型网关管理。
@@ -60,6 +60,7 @@ type Hooks = {
   role: string, modelName: string, signal: AbortSignal, request: ModelInput
   invoke(input: ModelInput): Promise<ResourceResult<string>>
   execute(name: string, index: number, decision: Decision): Promise<ToolFeedback>
+  onDiscover?(index: number, summary: string): void
   reject(name: string, index: number, reason: string): void
   next(): ModelInput | undefined
   finish(summary: string): void
@@ -73,8 +74,10 @@ export async function runPi(hooks: Hooks) {
     baseUrl: '', input: ['text'], reasoning: false, contextWindow: 128000, maxTokens: 4096,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   }
-  const catalog = roleTools(hooks.role, hooks.powers, hooks.hostEdit, hooks.canCheckBalance)
-  const specs = catalog.map(({ name, description, parameters }) => ({ name, description, parameters }))
+  // Pi 仍可校验本席所有工具，兼容已有脚本和会话记住的名称；只按需传输扩展定义。
+  let powers = hooks.powers
+  const select = () => toolSelection(roleTools(hooks.role, powers, hooks.hostEdit, hooks.canCheckBalance))
+  let selection = select()
   const history: ToolExchange[] = []
   const malformed = new Set<string>()
   const outcomes = new Map<string, ToolFeedback>()
@@ -89,24 +92,35 @@ export async function runPi(hooks: Hooks) {
     return { ok: false, summary }
   }
 
-  const tools: AgentTool[] = catalog.map(({ name, description, parameters, toDecision }) => ({
-    name, label: name, description, parameters,
+  const tools = (): AgentTool[] => selection.registered.map(tool => ({
+    name: tool.name, label: tool.name, description: tool.description, parameters: tool.parameters,
     async execute(id, args) {
       if (failure || hooks.signal.aborted) throw Error('会话已中止。')
+      const {name} = tool
       const index = calls.findIndex(c => c.id === id)
       try {
+        if ('load' in tool) {
+          const result = malformed.has(id) ? undefined : tool.load(args as Record<string,unknown>)
+          const summary = result?.loaded ? '已加载 '+result.loaded.join('、') : '查看工具目录'
+          if (result) hooks.onDiscover?.(index,summary)
+          const answer = result ? {ok:true,summary,result} : reject(name,index,'只可选择本席目录中的工具或组名。')
+          outcomes.set(id,answer)
+          return {content:[{type:'text' as const,text:JSON.stringify(answer)}],isError:!answer.ok,details:{}}
+        }
         let decision: Decision | undefined
         try {
-          if (!malformed.has(id)) decision = toDecision(args as Record<string, unknown>)
+          if (!malformed.has(id)) decision = tool.toDecision(args as Record<string, unknown>)
         } catch { /* 不向外转发校验库输出的参数或异常 */ }
         const key = JSON.stringify(calls[index])
+        const consult = decision?.capability ?? decision?.panel ?? decision?.taskArchive ?? decision?.workspace
+        const readOnly = consult && ['list','read','search','history'].includes(consult.op)
         const answer = !decision ? reject(name, index, '参数有误，请按工具定义重新填写。')
-          : !decision.lookup && !decision.balance && completed.has(key) ? reject(name, index, '此调用已完成，请核对最新看板，避免重放。')
+          : !decision.lookup && !decision.balance && !decision.archive && !readOnly && completed.has(key) ? reject(name, index, '此调用已完成，请核对最新看板，避免重放。')
           : await hooks.execute(name, index, decision)
         if (answer.ok) {
           completed.add(key)
           if (index === calls.length - 1 && (args as Record<string, unknown>).end_turn === true &&
-              (['source','reply', 'publish_report', 'propose_goal', 'create_task'].includes(name) || (name === 'submit' && hooks.role !== 'commander') ||
+              (['source','reply','defer', 'publish_report', 'propose_goal', 'create_task'].includes(name) || (name === 'submit' && hooks.role !== 'commander') ||
                 name === 'message_agent')) endAfterSuccess = true
         }
         outcomes.set(id, answer)
@@ -131,7 +145,7 @@ export async function runPi(hooks: Hooks) {
       const snapshot = context.messages.findLast(m => m.role === 'user')
       if (!snapshot || typeof snapshot.content !== 'string') throw Error('缺少当前岗位的工作快照。')
       const { value, usage, toolCalls } = await hooks.invoke({ ...input, ...nativeContext(snapshot.content, history),
-        tools: specs, signal: hooks.signal })
+        tools: selection.specs(), signal: hooks.signal })
       if (hooks.signal.aborted) throw Error('工作已中止。')
       if (usage) {
         message.usage.input = usage.input - (usage.cached ?? 0)
@@ -171,8 +185,16 @@ export async function runPi(hooks: Hooks) {
     { role: 'system', content: input.system, timestamp: Date.now() },
     { role: 'user', content: input.payload, timestamp: Date.now() },
   ]
-  await runAgentLoop(prompt(), { messages: [], tools }, {
+  await runAgentLoop(prompt(), { messages: [], tools: tools() }, {
     model, toolExecution: 'sequential', convertToLlm: () => prompt(),
+    prepareRequest({ context }) {
+      // 一次唤醒期间契约也可能变化。新快照刷新目录，执行端仍逐项核对现权。
+      const current = hooks.powers
+      if (current?.join() === powers?.join()) return
+      powers = current
+      selection = select()
+      return { context: { ...context, tools: tools() } }
+    },
     finishTurn({ message, toolResults }) {
       if (failure) throw failure
       if (hooks.signal.aborted) throw Error('工作已中止。')
@@ -186,7 +208,7 @@ export async function runPi(hooks: Hooks) {
       const results = calls.map(({ name, id }, index) => {
         const row = toolResults[index]
         if (!row || row.toolCallId !== id) throw Error('Pi 工具反馈不匹配。')
-        const known = catalog.find(t => t.name === name)
+        const known = selection.registered.find(t => t.name === name)
         // Pi 在 execute 前拒绝的未知工具和无效参数也必须有对应的 tool 消息。
         const feedback = outcomes.get(id) ?? reject(known?.name ?? 'unknown', index, known
           ? '参数不符合定义，请核对字段与类型。' : '本席无此工具。请只选本席工具清单中的名称。')

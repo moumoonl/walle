@@ -25,8 +25,18 @@ test('所有查询支持前后置 JSON，管道保持原有输出，状态不泄
   run(['new', root, '--no-setup'])
   for (const cmd of ['board','direction','usage','agents','ledger','reports','resources','learning']) {
     const legacy = JSON.parse(run([cmd]))
-    assert.deepEqual(JSON.parse(run([cmd, '--json'])), legacy)
-    assert.deepEqual(JSON.parse(run(['--json', cmd])), legacy)
+    for (const argv of [[cmd,'--json'],['--json',cmd]]) {
+      const value = JSON.parse(run(argv))
+      if (cmd === 'resources') {
+        // 两次启动之间磁盘剩余量和采样时间可以变化。
+        for (const disk of [legacy.disk,value.disk]) {
+          assert.ok(Number.isFinite(Date.parse(disk.sampledAt)))
+          assert.ok(disk.availableBytes>=0 && disk.totalBytes>=disk.availableBytes)
+        }
+        assert.match(display(cmd,JSON.stringify(value)),/磁盘/)
+        assert.deepEqual({...value,disk:undefined},{...legacy,disk:undefined})
+      } else assert.deepEqual(value,legacy)
+    }
     if (cmd !== 'agents') assert.match(display(cmd, JSON.stringify(legacy)), /WALLE/)
   }
   assert.equal(JSON.parse(run(['status','--json'])).keySet, true)

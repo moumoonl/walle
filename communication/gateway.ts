@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { database, transact } from '../src/store.ts'
 import { change, type Board } from '../src/board.ts'
-import { enqueue, mailbox, type Channel, type Incoming } from '../src/communication.ts'
+import { containsCredential, credentialHint, enqueue, mailbox, type Channel, type Incoming } from '../src/communication.ts'
 import { canRequest } from '../src/resources/gateway.ts'
 import type { Registry } from '../src/resources/registry.ts'
 
@@ -60,6 +60,10 @@ export function receive(root: string, page: string, account: string, event: Inco
     if (!db.prepare('INSERT OR IGNORE INTO channel_inbox(event,at) VALUES(?,?)').run(id, now).changes) return
     if (!text || b.paused || b.seats.partner.suspended) {
       enqueue(db, !text ? '暂时只接收文字，未创建反馈卡。' : '组织或伙伴已暂停，未创建反馈卡。恢复后请重发。')
+      return
+    }
+    if (containsCredential(text)) {
+      enqueue(db, '疑似包含密钥，未创建反馈卡。' + credentialHint)
       return
     }
     const card = change(b, ['feedback', text], now) as Board['cards'][number]

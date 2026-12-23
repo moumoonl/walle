@@ -1,6 +1,8 @@
 # 每个工作目录独立绑定一篇私有笔记
 /.notion-page
 /.walle/
+/.walle-id
+/workspace/
 # 新组织从 notion.md 生成空白记忆，运行中产生的内容留在本地
 /memory/organization/
 /memory/members/

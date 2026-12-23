@@ -3,10 +3,12 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 import { change, emptyBoard, type Board } from './board.ts'
+import { containsCredential, credentialHint } from './communication.ts'
 import { roleGuide } from './context.ts'
 import { balanceText, waitingForFunds } from './resources/balance.ts'
 import { catalog, invokeModel, reserveModel } from './resources/gateway.ts'
 import { createRegistry, type Registry } from './resources/registry.ts'
+import { hasBoard } from './identity.ts'
 import { transact } from './store.ts'
 import { nextDaily } from './timing.ts'
 import { accent, block, bold, clean, heading, interactive, key, muted, prompt, section, selectLine, success, visual, warn, wizardScreen } from './terminal.ts'
@@ -20,7 +22,7 @@ const fields: [keyof Direction, string, string, string?][] = [
   ['resources', '可用资源', '为实现这个目标，你能提供哪些材料、工具、时间或经费？', '待讨论，先核对已接入资源'],
   ['feedback', '反馈来源', '谁能验证结果？从哪里、多久能得到一次实际反馈？', '待确定'],
   ['environment', '环境管理', '在哪里运行？谁能改动、安装、备份和恢复环境？', '由人维护运行环境，变更前先沟通'],
-  ['boundaries', '硬边界', '哪些事绝不能做？哪些操作必须先征得你同意？'],
+  ['boundaries', '明确边界', '哪些事绝不能做？哪些操作必须先征得你同意？', '暂未补充任务限制，仍须遵守已有授权和禁令。'],
   ['risks', '风险取舍', '最担心什么损失？何时应该停下来或请你判断？', '风险不明时先与我讨论'],
   ['reportFocus', '汇报重点', '希望伙伴汇报什么？哪些异常值得单独提醒你？', '实际变化、反馈证据、资源消耗和需要我判断的问题'],
 ]
@@ -33,7 +35,7 @@ function settings(b: Board) {
 }
 
 function snapshot(root: string, page: string) {
-  return existsSync(join(root, '.walle/board.sqlite')) ? transact(root, page, b => b) : emptyBoard()
+  return hasBoard(root) ? transact(root, page, b => b) : emptyBoard()
 }
 
 function save(b: Board, original: ReturnType<typeof settings>, draft: Direction, clock: string, now: number) {
@@ -152,7 +154,7 @@ const examples: Partial<Record<keyof Direction, string>> = {
   goal: '例如，帮助新用户更快完成第一次部署。',
   resources: '例如，现有文档、测试环境和每周一小时答疑。',
   feedback: '例如，每周收集一次新用户的试用反馈。',
-  boundaries: '例如，未经确认，不发布内容、不购买服务。',
+  boundaries: '这里记录你对 Agent 的要求，不会自动设置工具权限或拦截操作。可稍后用 /setup 补充。',
 }
 
 function formatValue(id: Step['id'], value: string) {
@@ -172,15 +174,10 @@ function funding({ model }: ReturnType<typeof catalog>, tokens: string) {
   return caps.length ? '每日上限  ' + caps.join(' · ') : '没有设置每日上限，指挥官可用完账户余额。'
 }
 
-export { interactive }
+export { interactive, containsCredential }
 export function firstVisit(root: string, page: string) {
   const board = snapshot(root, page)
   return !board.direction && !board.paused && !board.seats.partner.session
-}
-
-export function containsCredential(value: string) {
-  const key = process.env.WALLE_CHAT_KEY?.trim()
-  return Boolean(key && value.includes(key)) || /\bsk-[\w-]{16,}|WALLE_CHAT_KEY\s*=/i.test(value)
 }
 
 export function terminalInput() {
@@ -232,9 +229,9 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
   } else {
     for (const [id, title, question, fallback] of fields) {
       values[id] = original.direction?.[id] ?? fallback
-      if ((quick || first) && fallback && id !== 'resources' && !(first && id === 'feedback')) {
-        draft[id] = values[id]
-      } else steps.push({ id, title, question, help: examples[id] })
+      const ask = !fallback || id === 'resources' || id === 'boundaries' || (first && id === 'feedback')
+      if ((quick || first) && !ask) draft[id] = values[id]
+      else steps.push({ id, title, question, help: examples[id] })
     }
   }
   if (limits || first) steps.push({ id: 'workers', title: '岗位并发', question: '最多允许几个动态岗位同时工作？',
@@ -271,7 +268,7 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
       } else {
         const current = catalog(reg, snapshot(root, page), Date.now(), 'partner')
         pageLines.push(heading('核对' + (limits ? '资源设置' : '工作约定')),
-          block(steps.map(({ id, title }, i) => key(String(i + 1), id === 'boundaries' ? '硬性边界' : title) + '  ' + bold(formatValue(id, values[id]!))).join('\n')))
+          block(steps.map(({ id, title }, i) => key(String(i + 1), title) + '  ' + bold(formatValue(id, values[id]!))).join('\n')))
         if (quick || first) {
           const skipped = fields.filter(([id]) => !steps.some(s => s.id === id))
           pageLines.push('', '  ' + muted('其他约定 · 沿用已有值或默认值'),
@@ -330,7 +327,7 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
       let value = answer || fallback
       if (!value) note = warn('请填写' + step.title + '，写一句话即可。')
       else if (value.length > 2048) note = warn('请精简至 2048 字符以内。')
-      else if (containsCredential(value)) note = warn('请移除密钥后再填写。')
+      else if (containsCredential(value)) note = warn('请移除密钥后再填写。' + credentialHint)
       else if (/^[?？](?:\s|$)/.test(answer)) {
         console.log('  正在咨询伙伴…')
         note = clean(await consult(root, page, reg, draft, step.title, answer.slice(1).trim()))

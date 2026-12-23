@@ -11,11 +11,13 @@ type Trigger =
   | { kind: 'when', card: number, stage: Stage }
   | { kind: 'on', event: Signal }
   | { kind: 'report', from: Role }
-export type Alarm = { id: number, role: Role, reason: string, trigger: Trigger, scheduledBy?: Role, purpose?: 'partner-report' }
+export type Alarm = { id: number, role: Role, reason: string, trigger: Trigger, scheduledBy?: Role,
+  purpose?: 'partner-report', deferredCard?: number }
 export type Notice = {
   id: number, alarm: number, role: Role, reason: string,
   cause: string, created: string, due?: string, count: number
   admitted?: true, human?: true, from?: Role, submitted?: true, receipt?: string, reviewCard?: number
+  cardIds?: number[]
   briefing?: { count: number, state: 'running' | 'ready' | 'failed', at: number, text?: string }
   workError?: { count: number, reason: string, at: number }
   correction?: { ticket: string, reason: string }
@@ -57,9 +59,15 @@ export function returnReceipt(b: Board, card: Board['cards'][number], now: numbe
     cause: 'resource', reason: '核对 #' + card.id + ' 的资源回执并交付', created: new Date(now).toISOString() })
 }
 
-export function requestPartner(b: Board, now: number, reason: string) {
+// 只用真实看板动作关联卡片，不从自由文本猜测卡号。合并时保留每一项。
+function linkCard(n: Notice, cardId?: number) {
+  if (cardId !== undefined && !n.cardIds?.includes(cardId)) (n.cardIds ??= []).push(cardId)
+}
+
+export function requestPartner(b: Board, now: number, reason: string, cardId?: number) {
   const prior = b.inbox.find(n => n.role === 'partner' && n.human)
   if (prior) {
+    linkCard(prior, cardId)
     prior.count++
     if (prior.reason !== reason) prior.reason += '\n' + reason
     delete prior.workError
@@ -69,6 +77,7 @@ export function requestPartner(b: Board, now: number, reason: string) {
   }
   const n: Notice = { id: ++b.sequence, role: 'partner', alarm: -3, human: true, from: 'human',
     reason, cause: '人主动联系', count: 1, created: new Date(now).toISOString() }
+  linkCard(n, cardId)
   b.inbox.push(n)
   return n
 }
@@ -89,11 +98,11 @@ export function startup(b: Board, now: number) {
   }
 }
 
-export function notify(b: Board, role: Role, key: string, reason: string, now: number, from?: Role) {
+export function notify(b: Board, role: Role, key: string, reason: string, now: number, from?: Role, cardId?: number) {
   if (!Object.hasOwn(b.seats, role)) throw Error('收件席位不存在。')
   const dispatch = key === 'assignment' && from && (has(b, from, 'dispatch') || has(b, from, 'review'))
   if (b.paused || role === 'human' || (!dispatch && (from ? !mayWake(from, role, false, b) : role === 'partner'))) return
-  ring(b, { id: -2, role, reason }, now, key, from)
+  linkCard(ring(b, { id: -2, role, reason }, now, key, from), cardId)
 }
 
 // 仅正式提交会触发结果交接。指定了等待对象时，以对应岗位的下一次提交为准。
@@ -101,12 +110,12 @@ export function handIn(b: Board, from: Role, id: number, now: number) {
   const cause = from + ' 已交付 #' + id
   const to = receiver(b, from)
   if (!waitingForReport(b,to)) {
-    ring(b, { id: -2, role: to, reason: cause }, now, 'review', from, undefined, true, id)
+    linkCard(ring(b, { id: -2, role: to, reason: cause }, now, 'review', from, undefined, true, id), id)
     return
   }
   b.alarms = b.alarms.filter(a => {
     if (a.role !== to || a.trigger.kind !== 'report' || a.trigger.from !== from) return true
-    ring(b, a, now, cause, from, undefined, true)
+    linkCard(ring(b, a, now, cause, from, undefined, true), id)
     return false
   })
 }
@@ -125,12 +134,34 @@ function ring(b: Board, alarm: Pick<Alarm, 'id' | 'role' | 'reason'>, now: numbe
     delete old.briefing
     delete old.workError
     delete old.correction
-  } else {
-    b.inbox.push({
-      id: ++b.sequence, alarm: id, role, reason, cause, from, admitted: true, submitted: submitted || undefined, count: 1, reviewCard,
-      created: new Date(now).toISOString(), due: due === undefined ? undefined : new Date(due).toISOString(),
-    })
+    return old
   }
+  const notice: Notice = {
+    id: ++b.sequence, alarm: id, role, reason, cause, from, admitted: true, submitted: submitted || undefined, count: 1, reviewCard,
+    created: new Date(now).toISOString(), due: due === undefined ? undefined : new Date(due).toISOString(),
+  }
+  b.inbox.push(notice)
+  return notice
+}
+
+// 暂缓属于本席的一张卡。改期替换原提醒，提前接手或转派则一并撤掉。
+type Card = Board['cards'][number]
+export function clearDeferral(b: Board, card: Card) {
+  const id = card.deferred?.alarm
+  if (id !== undefined) b.alarms = b.alarms.filter(a => a.id !== id)
+  delete card.deferred
+}
+
+export function deferCard(b: Board, card: Card, reason: string, until: string | undefined, now: number) {
+  const due = until ? parseInstant(until) : undefined
+  if (due !== undefined && due <= now) throw Error('暂缓到期时间须晚于当前时间。')
+  clearDeferral(b, card)
+  card.deferred = { reason }
+  if (due === undefined) return
+  const id = ++b.sequence
+  card.deferred = { reason, until, alarm: id }
+  b.alarms.push({ id, role: card.role, scheduledBy: card.role, deferredCard: card.id,
+    trigger: { kind: 'at', due }, reason: '复核暂缓事项 #' + card.id + ' · ' + reason })
 }
 
 // 停机期间错过的每日提醒合并为一份。先持久化，再由接手的成员确认。
@@ -150,7 +181,14 @@ export function tick(b: Board, now: number) {
       return false
     }
     if (t.due > now) return true
-    ring(b, alarm, now, t.kind === 'daily' ? `每日 ${t.clock}（UTC+8）` : '到时', alarm.scheduledBy ?? 'commander', t.due)
+    if (alarm.deferredCard !== undefined) {
+      const card = b.cards.find(c => c.id === alarm.deferredCard)
+      if (card?.deferred?.alarm !== alarm.id || card.role !== alarm.role || card.stage !== 'ready') return false
+      delete card.deferred
+      card.rev++
+    }
+    const notice = ring(b, alarm, now, t.kind === 'daily' ? `每日 ${t.clock}（UTC+8）` : '到时', alarm.scheduledBy ?? 'commander', t.due)
+    linkCard(notice, alarm.deferredCard)
     if (t.kind === 'at') return false
     t.due = nextDaily(t.clock, now)
     return true
@@ -158,11 +196,11 @@ export function tick(b: Board, now: number) {
   return b.inbox
 }
 
-export function signal(b: Board, event: Signal, now: number, subject: string, from: Role) {
+export function signal(b: Board, event: Signal, now: number, subject: string, from: Role, cardId?: number) {
   let delivered = false
   for (const alarm of b.alarms) {
     if (activePlan(alarm) && mayWake(from, alarm.role, false, b) && alarm.trigger.kind === 'on' && alarm.trigger.event === event) {
-      ring(b, alarm, now, `${event} · ${subject}`, from)
+      linkCard(ring(b, alarm, now, `${event} · ${subject}`, from), cardId)
       delivered = true
     }
   }
@@ -183,8 +221,7 @@ export function schedule(b: Board, role: Role, args: string[], now: number, stag
     if (!b.cards.some(c => String(c.id) === arg) || !stages.includes(text as Stage)) throw Error('未知事项或状态。')
     trigger = { kind, card: Number(arg), stage: text as Stage }
   } else if (kind === 'report') {
-    if (arg === role || arg === 'commander' || !Object.hasOwn(b.seats,arg) || receiver(b,arg)!==role ||
-        (arg==='partner' && !b.seats.partner.contract)) {
+    if (arg === role || arg === 'commander' || arg === 'partner' || !Object.hasOwn(b.seats,arg) || receiver(b,arg)!==role) {
       throw Error('只能等待按现行契约交给本席的岗位。')
     }
     trigger = { kind, from: arg }
@@ -209,6 +246,8 @@ export function acknowledge(b: Board, role: Role, id: string, count: string) {
 export function cancel(b: Board, role: Role, id: string) {
   const item = b.alarms.find(a => String(a.id) === id && a.role === role)
   if (!item) throw Error('未找到当前席位的计划。已送达的提醒请单独确认。')
+  if (item.scheduledBy === 'human' || item.purpose === 'partner-report') throw Error('人约定的报备计划只能由人修改。')
+  if (item.deferredCard !== undefined) throw Error('暂缓提醒随卡片更新。请由负责岗位重设暂缓或继续处理。')
   b.alarms = b.alarms.filter(a => a !== item)
   return { cancelled: item.id }
 }

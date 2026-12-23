@@ -62,8 +62,9 @@ function rehearsal(clean: boolean) {
 
 function run() {
   if (!readFileSync(0, 'utf8').trim() || !['regression', 'rehearsal'].includes(kind)) throw Error()
-  if (!node(scratch, [join(source, 'walle.ts'), 'new', team]).ok) throw Error()
+  if (!node(scratch, [join(import.meta.dirname,'../..','walle.ts'), 'new', team, '--development','--no-setup']).ok) throw Error()
   const clean = ['.notion-page', '.walle', '.env', 'node_modules'].every(f => !existsSync(join(team, f))) &&
+    !readdirSync(join(team, 'workspace')).length &&
     readdirSync(join(team, 'resources')).join() === 'README.md' &&
     readdirSync(join(team, 'memory', 'members')).sort().join() === 'M01,M02'
   symlinkSync(realpathSync(join(source, 'node_modules')), join(team, 'node_modules'), 'junction')

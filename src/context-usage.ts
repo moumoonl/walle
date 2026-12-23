@@ -1,3 +1,4 @@
+import { fullHistory } from './history.ts'
 import type { Board } from './board.ts'
 import type { LedgerEntry, ModelInput } from './resources/types.ts'
 
@@ -46,13 +47,13 @@ function totals(calls: LedgerEntry[]) {
     chars: { measured, system, snapshot, tools, history, total: system + snapshot + tools + history } }
 }
 
-export function contextUsage(b: Board) {
-  const calls = (b.resources?.ledger ?? []).filter(r => r.resource === 'llm')
+export function contextUsage(b: Board, history: Pick<ReturnType<typeof fullHistory>,'ledger'|'toolLog'> = fullHistory(b)) {
+  const calls = history.ledger.filter(r => r.resource === 'llm')
   const roles = [...new Set(calls.map(r => r.role))]
   return {
     ...totals(calls),
     byRole: roles.map(role => ({ role, ...totals(calls.filter(r => r.role === role)) })),
-    lookups: (b.toolLog ?? []).filter(r => r.name === 'read_context' || r.name === 'search_context').length,
+    lookups: history.toolLog.filter(r => r.name === 'read_context' || r.name === 'search_context').length,
     calls: calls.map(({ role, piRun, piStep, status, usage, context }) => ({ role, piRun, piStep, status, usage, chars:context })),
   }
 }

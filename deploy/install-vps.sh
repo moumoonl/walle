@@ -68,7 +68,8 @@ if [[ $mode != install ]]; then
     systemctl stop "${restart[@]}"
   fi
   # shellcheck disable=SC2016
-  tar --exclude=node_modules --exclude=.git -cf - deploy install.sh docs AGENTS.md roles src adapters/llm watchdog.ts guard.mjs demo-*.ts walle.ts test communication README.md RESOURCES.md ARCHITECTURE.md |
+  # 只传输受版本清单管理的文件，实例目录、私有资源和密钥不参与更新。
+  cut -d ' ' -f1 deploy/upgrade-base.sha256 | tar -cf - -T - |
     as_team bash -c '
       set -eu
       umask 077

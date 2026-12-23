@@ -1,12 +1,14 @@
-import { stagePublication } from './communication.ts'
-import { requirePower, setContract, type Contract } from './contracts.ts'
+import { containsCredential, credentialHint, stagePublication } from './communication.ts'
+import { requirePower, retireReceiver, setContract, type Contract } from './contracts.ts'
 import { publish, type Automation, type EventJob } from './events.ts'
+import { fullHistory } from './history.ts'
+import { taskArchive } from './task-archive.ts'
 import { allocate, clearGrants } from './resources/policy.ts'
 import { catalog, useTool } from './resources/gateway.ts'
 import { createRegistry, type Registry } from './resources/registry.ts'
 import type { Receipt, ResourceState } from './resources/types.ts'
 import { randomUUID } from 'node:crypto'
-import { acknowledge, activePlan, canWake, cancel, handIn, mayWake, notify, requestPartner, schedule, signal, tick } from './wake.ts'
+import { acknowledge, canWake, cancel, clearDeferral, deferCard, handIn, mayWake, notify, requestPartner, schedule, signal, tick } from './wake.ts'
 import type { Alarm, Notice, Signal } from './wake.ts'
 import { parallelism } from './parallel.ts'
 
@@ -26,23 +28,33 @@ type Seat = {
   playbook?: { revision: number, text: string, at: string, by: string }
 }
 type Card = {
+  panels?: import('./panels.ts').PanelLinks
   goal?: number, dependsOn?: number[]
   id: number, rev: number, kind: 'suggestion' | 'trial' | 'task', role: Role, stage: Stage,
   title: string, criteria: string, stageBy?: Role, owner?: string, retired?: boolean,
+  deferred?: { reason: string, until?: string, alarm?: number }
   pendingResource?: string, receipts?: Receipt[]
   notes: { at: string, by: string, action: string, text: string, signalId?: number, improvement?: string }[]
 }
 
 export type Board = {
+  capabilities?: import('./capabilities.ts').Capability[]
+  panels?: import('./panels.ts').Panels
+  archivedCounts?: Partial<Record<'activity'|'toolLog'|'ledger'|'roleArchives'|'tasks', number>>
+  // 仅纯内存调用保留此字段。事务内的原件单独存放在 task_archive 表。
+  taskHistory?: import('./task-archive.ts').ArchiveRow[]
   sequence: number, paused: boolean, seats: Record<Role, Seat>, cards: Card[],
   stopped?: boolean
   draft?: import('./source.ts').Draft
-  releases?: { version:number, at:string, files:string[], reason:string, build:string, status:string, by?:string, failedAt?:string }[]
+  retainBuilds?: number
+  releases?: { version:number, at:string, files:string[], reason:string, build:string, status:string, by?:string, authors?:Record<string,string[]>, failedAt?:string }[]
   direction?: {
     goal: string, value: string, resources: string, boundaries: string, risks: string, at: string
     environment?: string, feedback?: string, reportFocus?: string
   }
   contractHistory?: Contract[]
+  roleArchives?: { at: string, role: Role, member: string, duty?: string, reason: string,
+    playbook?: Seat['playbook'], programs: Automation[] }[]
   programs?: Automation[]
   events?: EventJob[]
   lastPulse?: number
@@ -127,6 +139,41 @@ function requireNoPendingResource(b: Board, role: Role) {
   if (b.cards.some(c => c.role === role && c.pendingResource)) throw Error('该岗位有在途资源请求，请先核实结果。')
 }
 
+// 撤岗后只留下可查阅的资料。旧程序不能因岗位同名、事件重放或故障回退而自行生效。
+function archiveRole(b: Board, role: Role, reason: string, at: string) {
+  const { member, duty, playbook } = b.seats[role]
+  const programs: Automation[] = []
+  for (const p of b.programs ?? []) {
+    const saved: Automation = { name: p.name, version: p.version }
+    for (const field of ['current', 'previous', 'failed'] as const) {
+      if (p[field]?.role !== role) continue
+      saved[field] = p[field]
+      delete p[field]
+    }
+    if (saved.current) {
+      p.version++
+      delete p.verified
+      p.fault = '部署岗位已撤销，原程序已归档。'
+    }
+    if (saved.current || saved.previous || saved.failed) programs.push(saved)
+  }
+  ;(b.roleArchives ??= []).push({ at, role, member, duty, reason, playbook, programs })
+  retireReceiver(b, role, at)
+}
+
+// 索引按条翻页，指定岗位后按字符读取原文。仅含共享手册与程序，不含成员私有笔记。
+export function roleArchive(b: Board, role?: string, offset = 0) {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw Error('档案偏移须为非负整数。')
+  const all = fullHistory(b).roleArchives.slice().reverse()
+  if (!role) {
+    const entries = all.slice(offset, offset + 20).map(({ at, role, member, duty, reason, playbook, programs }) =>
+      ({ at, role, member, duty, reason, revision: playbook?.revision, programs: programs.map(p => p.name) }))
+    return { entries, next: offset + 20 < all.length ? offset + 20 : undefined }
+  }
+  const data = JSON.stringify(all.filter(row => row.role === role))
+  return { role, text: data.slice(offset, offset + 6000), next: offset + 6000 < data.length ? offset + 6000 : undefined }
+}
+
 function staff(b: Board, action: 'create' | 'revise' | 'retire', role: Role, text: string, by: string, at: string) {
   if (fixed(role)) throw Error('两个固定岗位不可改动。')
   if (action === 'create') {
@@ -159,6 +206,7 @@ function staff(b: Board, action: 'create' | 'revise' | 'retire', role: Role, tex
   const log = b.staffing ??= []
   log.push({ at, by, action, ...detail, ...(action === 'retire' ? { reason: text } : {}) })
   if (action === 'retire') {
+    archiveRole(b, role, text, at)
     clearGrants(b, role, Date.parse(at), by)
     delete b.seats[role]
   }
@@ -183,10 +231,16 @@ function requestWork(b: Board, from: Role, target: Role, op: string, args: strin
     return { role: to, queued: failed.length }
   }
   requireArgs(args, 1)
+  const resumed = op === 'wake' && from === 'partner' && to === 'commander' && b.seats.commander.dailyLimit === 0
+  if (resumed) {
+    delete b.seats.commander.dailyLimit
+    ;(b.activity ??= []).push({ at: new Date(now).toISOString(), role: from, member: b.seats[from].member,
+      summary: '伙伴显式唤醒指挥官，解除内部每日 0 次的休眠设置。理由为' + args[0] })
+  }
   // 不同消息独立入箱，一次会话读取该岗位全部待处理消息。
   const key = op === 'tell' ? 'message:' + from + '#' + (b.sequence + 1) : 'wake'
   notify(b, to, key, args[0], now, from)
-  return { role: to, queued: true }
+  return { role: to, queued: true, ...(resumed ? { resumed } : {}) }
 }
 
 
@@ -204,6 +258,7 @@ function control(b: Board, actor: Role, role: Role, op: string, args: string[], 
   }
   if (op === 'limit') {
     if (role === 'partner' && value !== 'off') throw Error('伙伴只受共享资源上限约束。')
+    if (role === 'commander' && actor !== role) throw Error('指挥官的内部日限额只能由其本人设置。')
     if (value === 'off') delete seat.dailyLimit
     else if (/^\d+$/.test(value) && Number.isSafeInteger(Number(value))) seat.dailyLimit = Number(value)
     else throw Error('日调用限额须为非负整数或 off。')
@@ -231,6 +286,9 @@ function leave(b: Board, role: Role, now: number) {
 export function change(b: Board, args: string[], now: number, resources?: Registry): unknown {
   const [op, ...a] = args
   const at = new Date(now).toISOString()
+  if (['feedback','direction','wake'].includes(op) && a.some(containsCredential)) {
+    throw Error('疑似包含密钥，未保存。' + credentialHint)
+  }
   if (op === 'direction') {
     if (!a.length) return b.direction ?? null
     requireArgs(a, 5)
@@ -241,7 +299,7 @@ export function change(b: Board, args: string[], now: number, resources?: Regist
     return b.direction
   }
   if (op === 'resources') { requireArgs(a, 0); return catalog(resources ?? createRegistry(), b, now) }
-  if (op === 'ledger') { requireArgs(a, 0); return b.resources?.ledger ?? [] }
+  if (op === 'ledger') { requireArgs(a, 0); return fullHistory(b).ledger }
   if (op === 'board') { requireArgs(a, 0); return b }
   if (op === 'tick') { requireArgs(a, 0); return tick(b, now) }
   if (op === 'pause' || op === 'resume' || op === 'stop') {
@@ -254,6 +312,10 @@ export function change(b: Board, args: string[], now: number, resources?: Regist
     }
     if (op === 'stop') {
       b.events = []
+      for (const c of b.cards) if (c.deferred?.alarm !== undefined) {
+        delete c.deferred
+        c.rev++
+      }
       b.alarms = []
       b.inbox = []
     }
@@ -310,7 +372,7 @@ export function change(b: Board, args: string[], now: number, resources?: Regist
     const c = add(b, now, 'partner', 'task', '核对人的反馈', '区分讨论、偏好与决定', 'human', a[0])
     c.notes[0].signalId = feedbackId(b)
     const reason = '人提供了新反馈 #' + c.id
-    if (!signal(b, 'feedback', now, reason, 'human')) requestPartner(b, now, reason)
+    if (!signal(b, 'feedback', now, reason, 'human', c.id)) requestPartner(b, now, reason, c.id)
     return c
   }
   if (op !== 'as') throw Error('未知操作。请查看 --help。')
@@ -412,7 +474,7 @@ function act(b: Board, role: Role, sid: string, action: string, values: string[]
       const owner = assignee(b, extra ?? role)
       const c = add(b, now, owner, 'task', title, criteria, by, role + ' 登记并分配给 ' + owner)
       c.stageBy = role
-      if (owner !== role) notify(b, owner, 'assignment', '#' + c.id + ' 有新任务', now, role)
+      if (owner !== role) notify(b, owner, 'assignment', '#' + c.id + ' 有新任务', now, role, c.id)
       return c
     }
     const c = add(b, now, action === 'trial' ? 'partner' : 'commander',
@@ -423,7 +485,7 @@ function act(b: Board, role: Role, sid: string, action: string, values: string[]
     return c
   }
 
-  requireArgs(values, action === 'claim' ? 2 : action === 'use' ? 5 : 3)
+  requireArgs(values, action === 'claim' ? 2 : action === 'use' ? (values.length===6 ? 6 : 5) : action === 'defer' && values.length === 4 ? 4 : 3)
   const [id, rev, text] = values
   const c = b.cards.find(row => String(row.id) === id)
   if (!c) throw Error('事项不存在。')
@@ -432,16 +494,22 @@ function act(b: Board, role: Role, sid: string, action: string, values: string[]
   const stage = (...allowed: Stage[]) => {
     if (!allowed.includes(c.stage)) throw Error('当前状态不允许该操作。')
   }
-  if (c.notes[0]?.by === 'human' && !['reply', 'note', 'file'].includes(action)) {
+  if (c.notes[0]?.by === 'human' && !['reply', 'note', 'file', 'defer'].includes(action)) {
     throw Error('人的反馈由 partner 直接回复，不可转派、交验或重开。')
   }
   let event: Signal | undefined
   switch (action) {
+    case 'defer':
+      only(c.role)
+      stage('ready')
+      deferCard(b, c, text, values[3], now)
+      break
     case 'use': {
       only(c.role)
       stage('ready', 'active')
       if (c.owner && c.owner !== sid) throw Error('当前会话没有领取此项。')
       const receipt = useTool(resources ?? createRegistry(), b, role, c.id, values.slice(2), now)
+      clearDeferral(b, c)
       if ('pending' in receipt) {
         c.pendingResource = receipt.id
         c.rev++
@@ -464,7 +532,7 @@ function act(b: Board, role: Role, sid: string, action: string, values: string[]
       if (c.kind === 'trial' || c.notes[0]?.by === 'human') throw Error('只能转派任务或已接受的建议。')
       if (c.role === text) throw Error('该岗位已负责此项。')
       c.role = assignee(b, text)
-      notify(b, c.role, 'assignment', '#' + c.id + ' 已转派给本席', now, role)
+      notify(b, c.role, 'assignment', '#' + c.id + ' 已转派给本席', now, role, c.id)
       break
     case 'accept':
     case 'decline':
@@ -505,23 +573,19 @@ function act(b: Board, role: Role, sid: string, action: string, values: string[]
           c.role = 'commander'
           delete c.retired
         }
-        if (!fixed(c.role)) notify(b, c.role, 'assignment', '#' + c.id + ' 需要重新处理', now, role)
+        if (!fixed(c.role) || c.role !== role) notify(b, c.role, 'assignment', '#' + c.id + ' 需要重新处理', now, role, c.id)
       }
       event = action === 'approve' ? 'finished' : 'decision'
       break
     case 'note': event = 'message'; break
     case 'file':
-      only('commander')
-      stage('done', 'declined')
-      if (b.alarms.some(x => activePlan(x) && x.trigger.kind === 'when' && x.trigger.card === c.id)) {
-        throw Error('请先撤销相关状态提醒。')
-      }
-      b.cards = b.cards.filter(row => row !== c)
+      taskArchive(b, role, {op:'archive',card:c.id,rev:c.rev,reason:text}, now)
       return { removed: c.id, recordedByMemberAt: text }
     default: throw Error('未知的事项操作。请查看 --help。')
   }
   if (action !== 'note') c.stageBy = role
-  c.notes.push({ at, by, action, text: text ?? '已领取' })
+  if (action !== 'note' && action !== 'defer') clearDeferral(b, c)
+  c.notes.push({ at, by, action, text: action === 'defer' && values[3] ? text + ' · ' + values[3] : text ?? '已领取' })
   if (['submit', 'approve', 'reopen', 'hold', 'release'].includes(action)) c.notes.at(-1)!.signalId = feedbackId(b)
   c.rev++
   // 事件动作不自动生成新一轮相同的程序调用。

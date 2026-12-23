@@ -1,3 +1,4 @@
+import { runtimeFiles } from '../src/instance.ts'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync } from 'node:fs'
@@ -10,14 +11,17 @@ const release = dirname(import.meta.dirname)
 const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex')
 const stat = file => lstatSync(file, { throwIfNoEntry: false })
 const changes = []
-if (existsSync(join(team, '.walle/rescue/active'))) throw Error('检测到自主发布版本，请先人工合并改动。')
+const rescue=join(team,'.walle/rescue')
+const state=join(rescue,'state.json')
+const record=existsSync(state) ? JSON.parse(readFileSync(state,'utf8')) : {}
+const independent=!!(record.active || record.pending || existsSync(join(rescue,'active')))
+if (independent) console.log('实例已有自主版本或在途发布。本次仅更新母版，实例版本和数据保持不变。')
 for (const line of readFileSync(join(release, 'deploy/upgrade-base.sha256'), 'utf8').trim().split('\n')) {
   const [name, ...accepted] = line.split(' ')
   const source = join(release, name)
   const next = digest(source)
   for (const dir of ['walle', 'team']) {
-    if (dir === 'team' && (name === 'install.sh' ||
-        (name.startsWith('deploy/') && !['deploy/downloads.sh', 'deploy/terminal.sh'].includes(name)))) continue
+    if (dir === 'team' && (independent || !runtimeFiles.includes(name) || name==='README.md')) continue
     const file = join(home, dir, name)
     for (let folder = dirname(file); folder !== home; folder = dirname(folder)) {
       const entry = stat(folder)
@@ -51,8 +55,10 @@ try {
     copy(change.source, change.file)
   }
   const run = args => execFileSync(process.execPath, args, { cwd: team, stdio: 'inherit', timeout: 30000 })
-  run(['--input-type=module', '-e', 'await import("./communication/main.ts"); await import("./walle.ts")'])
-  run(['guard.mjs', 'checkpoint'])
+  if (written.some(change=>change.name.startsWith('team/'))) {
+    run(['--input-type=module', '-e', 'await import("./communication/main.ts"); await import("./walle.ts")'])
+    run(['guard.mjs', 'checkpoint'])
+  }
 } catch (error) {
   console.error('升级检查失败，恢复原文件。')
   for (const { file, original, name } of written.reverse()) {

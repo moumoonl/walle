@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { change, type Board } from '../../src/board.ts'
 import { agentStatus } from '../../src/context.ts'
@@ -27,7 +27,7 @@ export function freshProject(parent = join(source, '.walle', 'trials')) {
   mkdirSync(parent, { recursive: true, mode: 0o700 })
   const root = join(mkdtempSync(join(parent, 'release-')), 'team')
   execFileSync(process.execPath, [join(source, 'walle.ts'), 'new', root], { env: {}, stdio: 'ignore' })
-  symlinkSync(join(source, 'node_modules'), join(root, 'node_modules'), 'junction')
+  symlinkSync(realpathSync(join(source, 'node_modules')), join(root, 'node_modules'), 'junction')
   installChecks(root)
   return root
 }

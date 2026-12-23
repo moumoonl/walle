@@ -1,6 +1,7 @@
 import type { Board } from './board.ts'
 import { checkNote } from './context.ts'
-import { deliverJournal, isJournal, journalNames, memoryRevision, missingJournal, readMemory, updateMemory } from './memory.ts'
+import { captureJournal } from './learning.ts'
+import { captureNotes, deliverJournal, isJournal, journalNames, memoryRevision, missingJournal, readMemory, updateMemory } from './memory.ts'
 import type { Journal } from './memory.ts'
 import { isArchiveMarker } from './notes.ts'
 
@@ -16,14 +17,15 @@ type Append = Lines & { name: Name, member: string, before: string, after: strin
 const staged = new WeakMap<Board, Append[]>()
 export class MemoryDeliveryError extends Error {}
 
-export function captureMemory(root: string, member: string) {
+export function captureMemory(root: string, member: string, tolerant = false) {
+  const history = readMemory(root, 'history')
   return {
-    self: readMemory(root, 'self', member),
+    self: captureNotes(root,'self',member,tolerant),
     consensus: readMemory(root, 'consensus'),
-    knowledge: readMemory(root, 'knowledge'),
-    history: readMemory(root, 'history'),
-    environment: readMemory(root, 'environment'),
-    experiments: readMemory(root, 'experiments'),
+    knowledge: captureNotes(root,'knowledge',member,tolerant),
+    history,
+    environment: captureJournal(root, 'environment', tolerant, history.text),
+    experiments: captureJournal(root, 'experiments', tolerant, history.text),
   }
 }
 
@@ -65,7 +67,7 @@ export function queueMemory(
   plainAppend = false,
 ) {
   if (staged.has(board)) throw Error('每次工作提交只能登记一组记忆。')
-  const current = captureMemory(root, member)
+  const current = captureMemory(root, member, Object.values(base).some(doc=>doc.revision === 'unavailable'))
   for (const name of Object.keys(current) as Name[]) {
     if (current[name].revision === base[name].revision) continue
     // 原生工具独立追加一条文本时，可以跟随程序已核验的运行交接追加。手工编辑会断开版本链。
@@ -104,6 +106,7 @@ export function queueMemory(
   const writes: Append[] = []
   for (const [name, lines] of changes) {
     const { text, revision } = current[name]
+    if (revision === 'unavailable') throw new MemoryDeliveryError(name + ' 处于隔离状态，请先修复原件。')
     const next = apply(text, name, lines)
     const after = memoryRevision(next)
     if ((name === 'knowledge' || name === 'history' || name === 'consensus') && !lines.rules && entries[name] && !isArchiveMarker(entries[name])) {
@@ -140,7 +143,7 @@ export function deliverMemory(root: string, raw: string) {
       if (memoryRevision(next) !== after) throw Error()
       // 两份日志与旧笔记各自检查追加约束及标题。
       if (isJournal(name)) deliverJournal(root, name, before, next)
-      else updateMemory(root, member, name, before, next, checkNote)
+      else updateMemory(root, member, name, before, next, checkNote, true)
     } catch (error) {
       if (error instanceof MemoryDeliveryError) throw error
       throw new MemoryDeliveryError('看板已提交，' + target + ' 尚未写入。检查文件、分区和写入权限后重试。')

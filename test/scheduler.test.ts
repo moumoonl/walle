@@ -205,16 +205,24 @@ test('并发追加公共知识与交接不让伙伴的答复或另一份交付�
   }
 })
 
-test('个人文件损坏只阻止对应岗位，不扣额度、不打断其他岗位', async t => {
+test('个人文件损坏时隔离原件并通知本人，两个岗位仍能继续工作', async t => {
   const { root, read, run, state } = setup(t, ['normal', 'broken'])
   const path = join(root, 'memory/members', read().seats.broken.member)
   mkdirSync(path, { recursive: true })
   writeFileSync(join(path, 'memory.md'), '归属错误的个人材料')
-  const out = await run(async () => decide())
-  assert.deepEqual([out.saved, out.failed, out.requests], [1, 1, 1])
-  assert.equal(state('broken'), 'failed')
+  const warnings:string[] = []
+  const out = await run(async (_,input) => {
+    assert.doesNotMatch(input,/归属错误的个人材料/)
+    const {role,memory} = JSON.parse(input)
+    if (memory.learning.warnings) warnings.push(role)
+    return decide()
+  })
+  assert.deepEqual(warnings,['broken'])
+  assert.deepEqual([out.saved, out.failed, out.requests], [2, 0, 2])
+  assert.equal(state('broken'), 'idle')
   assert.equal(state('normal'), 'idle')
   assert.doesNotMatch(JSON.stringify(out), /归属错误的个人材料/)
+  assert.equal(readFileSync(join(path,'memory.md'),'utf8'),'归属错误的个人材料')
 })
 
 test('停止看门狗时取消各个在途模型请求，保留收件箱且不遗留会话', async t => {

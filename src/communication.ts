@@ -2,6 +2,28 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Board } from './board.ts'
 
+export const credentialHint = '请在本地运行 walle credential set 资源ID 环境变量名，只向伙伴说明用途与变量名。'
+
+// 人的消息、方向和引导咨询会进入共享记录或模型。拦截常见误贴，不读取凭据库。
+// 普通的变量名、操作说明中的占位符可以传给伙伴。无法识别任意一段无标记的口令。
+export function containsCredential(value: string) {
+  for (const raw of [process.env.WALLE_CHAT_KEY, process.env.FEISHU_APP_SECRET]) {
+    const key = raw?.trim()
+    if (key && value.includes(key)) return true
+  }
+  if (/\b(?:sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xox[baprs]-[\w-]{20,})|-----BEGIN (?:[\w ]+ )?PRIVATE KEY-----/i.test(value)) return true
+  const field = /(?:^|[^a-z0-9])(api[_-]?key|chat_key|(?:app|client)[_-]?secret|secret[_-]?key|(?:access|refresh|auth)[_-]?token|password|token|密码|密钥|口令)["']?[ \t]*[:=：][ \t]*["']?/gi
+  const header = /\bauthorization["']?(?:\s*[:=]\s*["']?|\s+)(bearer|basic)\s+/gi
+  for (const pattern of [field, header]) for (const match of value.matchAll(pattern)) {
+    const literal = value.slice(match.index + match[0].length).match(/^[a-z0-9_./+=@!#%-]+/i)?.[0]
+    if (!literal || /^(?:process\.env\.|env\.|os\.getenv|os\.environ|null$|undefined$|\.{3}$)/i.test(literal)) continue
+    if (/^(?:[A-Z][A-Z0-9]*_)*(?:API_KEY|TOKEN|SECRET|PASSWORD)$/.test(literal)) continue
+    if (match[1].toLowerCase() === 'token' && !/^[?&]/.test(match[0]) && /^\d+$/.test(literal)) continue
+    return true
+  }
+  return false
+}
+
 // 此接口只描述人的私聊入口。其他外发工具仍走资源目录，不能生成 human 事件。
 export type Incoming = { peer: string, id: string, text?: string }
 export interface Channel {

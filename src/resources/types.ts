@@ -21,7 +21,9 @@ export class ModelResponseError extends Error {
   }
 }
 export class InsufficientFundsError extends ModelResponseError {}
-export type ToolInput = { capability: string, text: string }
+export type FileRef = { path: string, revision: string, bytes: number }
+export type FilePlan = { inputs: Omit<FileRef,'bytes'>[], outputs: string[] }
+export type ToolInput = { capability: string, text: string, files?: FilePlan }
 export type ResourceDescriptor = {
   id: string, name: string, kind: 'model' | 'tool', capabilities: readonly string[]
 }
@@ -49,22 +51,29 @@ export interface SimulationAdapter extends ResourceAdapter<ToolInput, string> {
 export interface ProgramAdapter extends ResourceAdapter<ToolInput, string> {
   readonly external: true
   readonly guide: string
-  execute(input: ToolInput, signal?: AbortSignal): Promise<ResourceResult<string>>
+  readonly files?: true
+  readonly fingerprint?: string
+  readonly credentialStatus?: () => { key: string, status: 'configured' | 'removed' | 'stale' | 'missing' | 'environment' }[]
+  execute(input: ToolInput, signal?: AbortSignal, exchange?: import('../file-exchange.ts').FileExchange): Promise<ResourceResult<string>>
 }
 
-export type PendingProgram = { pending: true, id: string, adapter: ProgramAdapter, input: ToolInput }
+export type PendingProgram = { pending: true, id: string, adapter: ProgramAdapter, input: ToolInput,
+  current: () => ProgramAdapter | undefined }
 
 export type Receipt = {
   id: string, resource: string, capability: string, at: string, role: string, member: string,
   signalId?: number
+  inputs?: FileRef[], outputs?: FileRef[]
   status: 'ok' | 'denied' | 'failed', code: string, output?: string
 }
-export type Grant = { role: string, member: string, resource: string, capability: string, limit: number }
+export type Grant = { role: string, member: string, resource: string, capability: string, limit: number | null,
+  fingerprint?: string, grantId?: string }
 export type LedgerEntry = {
   context?: ContextSize
   usageSignal?: number
   startedAt?: string
   executorPid?: number
+  alertedAt?: string
   runtime?: 'pi'
   piRun?: string
   piStep?: number
@@ -72,9 +81,11 @@ export type LedgerEntry = {
   workStatus?: 'saved' | 'failed' | 'stale' | 'waiting_funds'
   workError?: string
   correctionOf?: string
+  fingerprint?: string
+  grantId?: string
   id: string, at: string, day: string, resource: string, capability: string, role: string, member: string,
   status: 'reserved' | 'granted' | 'revoked' | Receipt['status'], code: string,
-  units: number, limit?: number, operator?: string, card?: number, usage?: TokenUsage, costMicros?: number, hold?: MeterHold
+  units: number, limit?: number | null, operator?: string, card?: number, usage?: TokenUsage, costMicros?: number, hold?: MeterHold
 }
 export type ResourceState = {
   grants: Grant[], ledger: LedgerEntry[],

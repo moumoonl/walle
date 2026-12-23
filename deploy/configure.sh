@@ -59,7 +59,7 @@ if [[ -f $file ]]; then
     drop=="yes" && /^[[:space:]]*(export[[:space:]]+)?(WALLE_CHAT_DAILY_LIMIT|WALLE_MAX_WORKERS)[[:space:]]*=/ {next}
     {print}' "$file" > "$tmp"
 else
-  printf '%s\n' 'WALLE_CHAT_URL=https://api.deepseek.com/chat/completions' 'WALLE_CHAT_MODEL=deepseek-flash' 'WALLE_SELF_EDIT=0' > "$tmp"
+  printf '%s\n' 'WALLE_CHAT_URL=https://api.deepseek.com/chat/completions' 'WALLE_CHAT_MODEL=deepseek-flash' 'WALLE_SELF_EDIT=0' 'WALLE_REPAIR=0' > "$tmp"
 fi
 printf 'WALLE_CHAT_KEY=%s\n' "$key" >> "$tmp"
 unset key candidate answer

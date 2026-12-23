@@ -44,7 +44,15 @@ function pathFor(root: string, name: string, member?: string) {
   return path
 }
 
-export function ensureMember(root: string, member: string) {
+export function ensureMember(root: string, member: string, tolerant = false) {
+  if (tolerant) {
+    // 首次任职可创建新目录。已有目录的缺件由快照报告，绝不重建旧笔记。
+    try {
+      const path = pathFor(root, 'self', member)
+      if (!existsSync(dirname(path))) ensureMember(root, member)
+    } catch { /* 随后的 captureMemory 会隔离并报告。 */ }
+    return
+  }
   const path = pathFor(root, 'self', member)
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   if (existsSync(path)) {
@@ -98,9 +106,29 @@ export function readMemory(root: string, name: string, member?: string, creating
     }
     return { text: blankJournal(name), revision: missingJournal }
   }
-  const text = readFileSync(path, 'utf8')
+  const text = new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(path))
   checkTitle(name, text, member)
   return { revision: memoryRevision(text), text }
+}
+
+export type MemoryDocument = { text:string, revision:string, warning?:string }
+export function captureNotes(root:string, name:'knowledge'|'self', member:string, tolerant:boolean): MemoryDocument {
+  if (!tolerant) return readMemory(root,name,member)
+  try {
+    const doc = readMemory(root,name,member)
+    if (name === 'knowledge') {
+      const titles = [...doc.text.matchAll(/^##\s+(.+?)\s*$/gm)].map(m=>m[1])
+      const reserved = [...documents.consensus.sections,...documents.history.sections]
+      if (new Set(titles).size !== titles.length || titles.some(s=>reserved.includes(s)) ||
+        /<\/?(?:content|page)\b/i.test(doc.text)) throw Error()
+    } else if (doc.text.match(/^## 工作笔记\r?$/gm)?.length !== 1) throw Error()
+    return doc
+  } catch {
+    // 空分区仅供校验其余组织文档，永不落盘。
+    const text = name === 'self' ? '' : documents.knowledge.sections.map(s=>'## '+s).join('\n\n')
+    return { text, revision:'unavailable', warning:(name === 'self' ? '本人 memory.md' : 'knowledge.md') +
+      ' 缺失或损坏。已隔离读写，请核对原件。' }
+  }
 }
 
 export function organization(root: string) {
@@ -110,7 +138,7 @@ export function organization(root: string) {
 // 仅从已验证会话的 SQLite 写事务中调用。先比对版本，再用同目录重命名交付完整文件。
 export function updateMemory(
   root: string, member: string, name: string, revision: string, input: string,
-  validate: (document: string) => unknown,
+  validate: (document: string) => unknown, tolerateNotes = false,
 ) {
   if (isJournal(name)) throw Error('环境和试验日志由程序维护，不支持整份改写。')
   const path = pathFor(root, name, member)
@@ -127,7 +155,8 @@ export function updateMemory(
     }
   }
   if (name !== 'self') {
-    validate(names.map(key => key === name ? text : readMemory(root, key).text).join('\n\n'))
+    validate(names.map(key => key === name ? text : key === 'knowledge' ?
+      captureNotes(root,key,member,tolerateNotes).text : readMemory(root, key).text).join('\n\n'))
   }
   return save(path, name, text)
 }

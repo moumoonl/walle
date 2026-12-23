@@ -1,4 +1,5 @@
 import { programAction, type Board } from './board.ts'
+import { programAllowed } from './capabilities.ts'
 import { has, requirePower } from './contracts.ts'
 import { pulse, type Automation, type EventJob } from './events.ts'
 import { catalog } from './resources/gateway.ts'
@@ -49,7 +50,7 @@ function evaluate(vm: Engine, source: string, event: object, context: object) {
 function inputs(b: Board, role: string, reg: Registry, now: number, limit?: number) {
   const r = catalog(reg,b,now,role,limit)
   return { now, role, direction:b.direction, roles:Object.keys(b.seats),
-    model:r.model, grants:r.grants, tools:r.tools.map(({id, remaining}) => ({id, remaining})),
+    model:r.model, disk:r.disk, grants:r.grants, tools:r.tools.map(({id, remaining}) => ({id, remaining})),
     cards:b.cards.slice(-40).map(({id,role,stage,rev,title}) => ({id,role,stage,rev,title:title.slice(0,100)})) }
 }
 
@@ -77,6 +78,7 @@ export function program(b: Board, role: string, req: ProgramRequest, now: number
   if (op === 'read') return p
   const sample = { topic:event ?? 'tool', from:role, at:new Date(now).toISOString(), data:{ text:req.text ?? '' } }
   if (op === 'run') {
+    if (!programAllowed(b,name,p.version)) throw new ProgramError('该能力已停用或版本已变，请核对能力目录。')
     if (p.current?.event !== 'tool') throw new ProgramError('该程序未提供 tool 入口。')
     try {
       const result = evaluate(vm,p.current.source,sample,inputs(b,role,reg,now,limit))
