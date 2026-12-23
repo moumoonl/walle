@@ -236,3 +236,47 @@ test('第九次咨询仍可执行，实测 Token 达标后暂停，离线调高�
   assert.equal(read().budget?.calls, 10)
   assert.equal(read().cards.length, 1)
 })
+
+test('首次约定按步展示，按需看用量，返回修改和报备快捷选择不调用模型', t => {
+  const { run, read } = team(t)
+  const cancel = run(['chat'], ['/quit'])
+  assert.match(cancel, /首次约定\s+1 \/ 6[\s\S]*长期目标\s+必填/)
+  assert.doesNotMatch(cancel, /今日已记录|动态岗位并发上限|费用硬限|余额缺失|\x1b/)
+  assert.equal(cancel.match(/未更改/g)?.length, 1)
+  const output = run(['chat'], [
+    '旧目标', '/back', '新目标', '手册', '/status', '', '不发布', '3', '2',
+    '5', '4', '6', '1', '1', '/back', 'Y', '/help', '/quit',
+  ])
+  assert.match(output, /当前用量 · 本地记录/)
+  assert.match(output, /核对工作约定[\s\S]*每天 18:30[\s\S]*每天 09:00/)
+  assert.match(output, /对话命令[\s\S]*\/setup/)
+  assert.doesNotMatch(output, /\x1b/)
+  const b = read()
+  assert.equal(b.direction?.goal, '新目标')
+  assert.equal(b.direction?.resources, '手册')
+  assert.equal(b.direction?.feedback, '待确定')
+  assert.equal(b.operating?.maxWorkers, 4)
+  assert.equal(b.alarms.length, 1)
+  const alarm = b.alarms[0].trigger
+  assert.equal(alarm.kind, 'daily')
+  assert.equal(alarm.clock, '09:00')
+  assert.ok(alarm.due > 0)
+  assert.equal(b.budget, undefined)
+  assert.equal(b.cards.length, 0)
+})
+
+test('核对时可纠错，回车和 EOF 都不保存，启动摘要保留宿主硬限', t => {
+  const { run, read } = team(t)
+  const env = { ...modelEnv, WALLE_MAX_WORKERS: '3', WALLE_CHAT_DAILY_LIMIT: '7' }
+  const draft = ['减少返工', '', '', '禁止发布', '9', '2', '0']
+  const output = run(['setup', '--first'], [...draft, 'x', ''], env)
+  assert.match(output, /并发硬上限 3[\s\S]*7 次请求[\s\S]*请输入 1 到 6[\s\S]*未更改/)
+  assert.match(run(['chat'], [...draft, '5', '1'], env), /未更改/)
+  assert.equal(read().direction, undefined)
+  assert.equal(read().operating, undefined)
+  run(['setup', '--first'], [...draft, 'y'], env)
+  const launch = run(['setup', '--launch'], [], env)
+  assert.match(launch, /启动后台[\s\S]*不设每日提醒[\s\S]*最多 2 个[\s\S]*7 次请求/)
+  assert.doesNotMatch(launch, /fake-secret|今日已记录|工作目录/)
+  assert.equal(read().alarms.length, 0)
+})

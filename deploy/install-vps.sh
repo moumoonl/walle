@@ -59,7 +59,9 @@ if [[ $mode != install ]]; then
     if systemctl is-active --quiet "$service"; then restart+=("$service"); fi
   done
   if (( ${#restart[@]} )); then
-    read -r -p '升级需要短暂重启正在运行的服务。确认没有在途任务并继续？[y/N] > ' confirm
+    printf '\n  WALLE  /  升级确认\n\n  升级会短暂重启正在运行的服务。请确认没有在途任务。\n'
+    printf '\n  [Y] 继续升级    [N / 回车] 暂不升级\n'
+    read -r -p '  › 请选择  ' confirm
     [[ $confirm == y || $confirm == Y || $confirm == 确认 ]] || exit 0
     trap restore_services EXIT
     systemctl stop "${restart[@]}"

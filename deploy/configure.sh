@@ -20,11 +20,17 @@ if [[ -e $file ]]; then
     esac
   done <"$file"
 fi
-echo 'DeepSeek · 输入 /quit 取消。新密钥会向官方接口查询模型列表，不发送目标或发起推理。'
+cyan='' reset=''
+if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
+  cyan=$'\033[1;36m'; reset=$'\033[0m'
+fi
+printf '\n  %sWALLE%s  /  模型配置\n  ────────────────────────────────────────\n\n' "$cyan" "$reset"
+echo '  │  DeepSeek API Key'
+echo '  │  输入时不回显。新密钥只用于核对模型列表，不发起推理。'
+if [[ -n $key ]]; then echo '  │  直接回车沿用当前密钥。'; fi
+printf '\n  %s[/quit]%s 取消\n\n' "$cyan" "$reset"
 while :; do
-  hint=''
-  [[ -z $key ]] || hint='（回车沿用）'
-  IFS= read -r -s -p "DeepSeek API Key$hint > " answer || exit 2
+  IFS= read -r -s -p '  › 密钥  ' answer || exit 2
   printf '\n'
   [[ $answer != /quit ]] || exit 2
   candidate=${answer:-$key}
@@ -39,9 +45,11 @@ while :; do
 done
 drop_limits=no
 if [[ -n $calls || -n $workers ]]; then
-  echo "检测到旧配置中的硬限制。每日请求次数 ${calls:-未设}，动态岗位并发 ${workers:-未设}。"
-  echo '移除后由指挥官安排投入，后台可能用完账户余额。人工设置的其他上限会保留。'
-  read -r -p '移除这两项旧限制，由指挥官安排投入和并发？默认保留 [y/N] > ' confirm || exit 2
+  printf '\n  %s旧版限制%s\n' "$cyan" "$reset"
+  printf '  │  每日请求次数  %s\n  │  动态岗位并发  %s\n' "${calls:-未设}" "${workers:-未设}"
+  echo '  移除后由指挥官安排投入，可能用完余额。其他上限会保留。'
+  printf '\n  %s[Y]%s 移除旧限制    %s[N / 回车]%s 保留\n' "$cyan" "$reset" "$cyan" "$reset"
+  read -r -p '  › 请选择  ' confirm || exit 2
   [[ $confirm != /quit ]] || exit 2
   if [[ $confirm == y || $confirm == Y || $confirm == 确认 ]]; then drop_limits=yes; fi
 fi
@@ -64,7 +72,8 @@ if [[ -f $file ]] && cmp -s "$file" "$tmp"; then
   exit 3
 fi
 if [[ -f $file ]]; then
-  read -r -p '确认保存以上配置？已运行的服务将重启 [y/N] > ' confirm || exit 2
+  printf '\n  保存会重启正在运行的服务。\n  %s[Y]%s 保存    %s[N / 回车]%s 取消\n' "$cyan" "$reset" "$cyan" "$reset"
+  read -r -p '  › 请选择  ' confirm || exit 2
   [[ $confirm == y || $confirm == Y || $confirm == 确认 ]] || exit 2
 fi
 mv -f "$tmp" "$file"

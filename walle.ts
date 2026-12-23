@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { stripVTControlCharacters } from 'node:util'
+import { accent, block, bold, clean, heading, key, muted, prompt, warn } from './src/terminal.ts'
 import { organizationView } from './src/contracts.ts'
 import { emptyBoard, roleOf, sessionRole } from './src/board.ts'
 import type { Board, Role } from './src/board.ts'
@@ -33,7 +33,7 @@ const files = [
   'src/board.ts', 'src/store.ts', 'src/timing.ts', 'src/wake.ts', 'src/briefing.ts', 'src/memory.ts',
   'src/communication.ts', 'communication/gateway.ts', 'communication/feishu.ts', 'communication/main.ts',
   'communication/package.json', 'communication/package-lock.json', 'communication/configure.sh', 'deploy/downloads.sh', 'test/communication.test.ts',
-  'src/setup.ts', 'test/setup.test.ts',
+  'src/setup.ts', 'src/terminal.ts', 'test/setup.test.ts',
   'src/learning.ts', 'src/notes.ts', 'demo-learning.ts',
   'src/information.ts', 'src/context-usage.ts', 'test/information.test.ts',
   'package.json', 'package-lock.json', 'src/pi.ts', 'src/role-tools.ts', 'src/native-work.ts', 'src/scripted-pi.ts', 'adapters/program.ts', 'src/resources/dispatch.ts',
@@ -164,35 +164,53 @@ async function chat() {
   const input = terminalInput()
   const { rl, lines } = input
   const page = boundPage()
-  let prompt = interactive()
-  rl.once('close', () => { prompt = false })
-  const commands = new Set(['/direction', '/resources', '/reports', '/agents', '/usage', '/balance'])
-  const hints = '查询 ' + [...commands].join(' ') + '。/balance 联网刷新余额。/setup 调整方向，/limits 调整预算和并发，/quit 退出。'
+  const commands = new Set(['/direction', '/resources', '/reports', '/agents', '/usage', '/balance', '/status'])
+  const hints = [
+    heading('对话命令'),
+    block([
+      accent('工作') + '   /direction 查看约定    /agents 岗位    /reports 报告',
+      accent('用量') + '   /status 运行检查       /usage 明细     /resources 资源',
+      accent('账户') + '   /balance 联网刷新余额',
+      accent('设置') + '   /setup 修改约定        /limits 预算与并发',
+      accent('退出') + '   /quit 离开对话，后台继续工作',
+    ].join('\n')),
+  ].join('\n')
   try {
     if (firstVisit(home, page)) {
       const result = await setup(home, page, '--first', input)
       if (firstVisit(home, page)) return result
       console.log(result)
     }
-    console.log('每条普通消息作为反馈交给伙伴，会进入共享看板并使用模型额度。请勿发送密钥。')
-    console.log(hints)
+    console.log(heading('伙伴对话') + '\n  ' + key('/help', '查看命令') + '   ' + key('/quit', '离开对话'))
+    console.log('  ' + muted('普通消息进入共享看板，可能产生模型费用。请勿发送密钥。'))
     for (;;) {
-      rl.setPrompt('你 > ')
-      if (prompt) rl.prompt()
+      if (!input.closed) {
+        rl.setPrompt(prompt('你'))
+        if (interactive()) { console.log(); rl.prompt() }
+      }
       const line = await lines.next()
-      if (line.done) break
+      if (line.done) {
+        if (interactive()) console.log()
+        break
+      }
       const text = line.value.trim()
+      if (!text) continue
       if (text === '/quit' || text === '/exit') break
       if (text === '/limits' || text === '/setup') {
         console.log(await setup(home, page, text === '/limits' ? '--limits' : undefined, input))
-      } else if (!text || text.startsWith('/')) {
-        const output = commands.has(text) ? String(await run([text.slice(1)])) : hints
-        console.log(stripVTControlCharacters(output))
+      } else if (text.startsWith('/')) {
+        if (text === '/status') console.log(await setup(home, page, '--check'))
+        else if (commands.has(text)) console.log(clean(String(await run([text.slice(1)]))))
+        else console.log(hints)
       } else if (containsCredential(text)) {
-        console.log('疑似包含密钥，本条未发送。')
+        console.log(warn('  ! 疑似包含密钥，本条未发送。'))
       } else {
+        if (interactive()) console.log(muted('  等待伙伴回复…  最多 90 秒'))
         const answer = await feedbackAndWait(text)
-        if ('reply' in answer && answer.reply) console.log('伙伴 > ' + stripVTControlCharacters(answer.reply))
+        if ('reply' in answer && answer.reply) {
+          const reply = clean(answer.reply)
+          console.log(interactive() ? '\n  ' + bold('伙伴') + '\n' + block(reply) : '伙伴 > ' + reply)
+        }
         else if (answer.status === 'limited') console.log(answer.message)
         else console.log('反馈 #' + answer.id + ' 当前状态 ' + answer.status + '。可用 /agents 和 /reports 核对。')
       }
@@ -231,7 +249,7 @@ async function run(args: string[]) {
   }
   if (action === 'limits' && args.length === 1) return setup(home, boundPage(), '--limits')
   if (action === 'setup') {
-    if (extra.length || (arg !== undefined && !['--check','--quick','--first'].includes(arg))) throw Error(help)
+    if (extra.length || (arg !== undefined && !['--check','--quick','--first','--launch'].includes(arg))) throw Error(help)
     return setup(home, boundPage(), arg)
   }
   if (action === 'chat' && args.length === 1) return chat()

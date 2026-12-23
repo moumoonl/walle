@@ -9,16 +9,17 @@ import { catalog, invokeModel, reserveModel } from './resources/gateway.ts'
 import { createRegistry, type Registry } from './resources/registry.ts'
 import { transact } from './store.ts'
 import { nextDaily } from './timing.ts'
+import { accent, block, bold, clean, heading, interactive, key, muted, prompt, success, warn, wizardScreen } from './terminal.ts'
 import { schedule } from './wake.ts'
 
 type Direction = Required<Omit<NonNullable<Board['direction']>, 'at'>>
 const fields: [keyof Direction, string, string, string?][] = [
-  ['goal', '长期目标', '长期为谁解决什么问题？希望有什么持续的变化？'],
+  ['goal', '长期目标', '你希望长期帮助谁，解决什么问题？'],
   ['value', '价值判断', '怎样知道做得更好？有现在的基准或一个反例吗？', '待核对实际效果'],
   ['resources', '可用资源', '为实现这个目标，你能提供哪些材料、工具、时间或经费？', '待讨论，先核对已接入资源'],
   ['feedback', '反馈来源', '谁能验证结果？从哪里、多久能得到一次实际反馈？', '待确定'],
   ['environment', '环境管理', '在哪里运行？谁能改动、安装、备份和恢复环境？', '由人维护运行环境，变更前先沟通'],
-  ['boundaries', '硬边界', '哪些事绝不能做，哪些必须先征得你同意？包括数据、支出和对外操作。'],
+  ['boundaries', '硬边界', '哪些事绝不能做？哪些操作必须先征得你同意？'],
   ['risks', '风险取舍', '最担心什么损失？何时应该停下来或请你判断？', '风险不明时先与我讨论'],
   ['reportFocus', '汇报重点', '希望伙伴汇报什么？哪些异常值得单独提醒你？', '实际变化、反馈证据、资源消耗和需要我判断的问题'],
 ]
@@ -65,26 +66,43 @@ function budgetSummary({ model, parallelism }: ReturnType<typeof catalog>) {
   ].join('\n')
 }
 
+function usagePanel(summary: ReturnType<typeof catalog>) {
+  const { model, parallelism } = summary
+  const { tokens, input, output, costMicros } = model.meter
+  return [
+    '今日用量  ' + tokens + ' Token  ·  输入 ' + input + '  ·  输出 ' + output + '（UTC+8）',
+    ...(costMicros === undefined ? [] : ['已计价    ' + costMicros / 1_000_000]),
+    '模型请求  ' + (model.dailyLimit === null ? '今日 ' + model.used + ' 次' : '今日剩余 ' + model.remaining + '/' + model.dailyLimit),
+    '动态岗位  工作中 ' + parallelism.active.length + '  ·  调度上限 ' + parallelism.limit + '  ·  并发上限 ' + parallelism.max,
+    funding(summary, String(model.tokenTarget ?? 'off')),
+  ].join('\n')
+}
+
 function readiness(root: string, b: Board, reg: Registry) {
   const summary = catalog(reg, b, Date.now(), 'partner')
   const { model, tools, warnings } = summary
+  const section = (title: string) => interactive() ? ['\n  ' + accent(title)] : []
   const toolStatus = tools.map(t => t.id + (t.external ? ' 外部' : ' 模拟') +
     (t.status === 'ready' ? ' 今日剩余 ' + t.remaining : ' 配置不完整'))
   return [
-    '工作目录 ' + root,
+    ...(interactive() ? [heading('运行检查')] : []),
+    '工作目录 ' + clean(root),
     b.direction ? '已记录方向，可用 direction 查看' : '尚未设定长期目标，请先进入 chat',
     ...(b.paused ? [b.stopped ? '组织已停止' : '组织已暂停，提醒等待恢复后处理'] : []),
     '引导设置的报备计划 ' + describe(settings(b).clock),
+    ...section('环境与模型'),
     existsSync(join(root, 'node_modules/@earendil-works/pi-agent-core/package.json'))
       ? '已找到本地 Pi 依赖' : '未找到本地 Pi 依赖，自动工作前请执行 npm ci --ignore-scripts',
     model.status === 'ready' ? '已配置模型地址与名称，未验证鉴权或工具调用' : '模型未配置或地址无效，请检查 WALLE_CHAT_URL 和 WALLE_CHAT_MODEL',
     process.env.WALLE_CHAT_KEY?.trim() ? '已设置 WALLE_CHAT_KEY' : '未设置 WALLE_CHAT_KEY，如接口要求鉴权请通过环境变量提供',
     process.env.WALLE_SELF_EDIT === '1' ? 'guard 工作模式将允许改动宿主代码，请先确认环境隔离与备份' : '宿主源码自修改关闭',
-    budgetSummary(summary),
+    ...section('用量与账户'),
+    interactive() ? usagePanel(summary) : budgetSummary(summary),
     ...(model.account ? [balanceText(model.account)] : []),
-    '宿主每日 Token 硬上限 ' + (model.dailyTokens ?? '未设置') + '，每日费用上限 ' +
-      (model.dailyMicros === undefined ? '未设置' : model.dailyMicros / 1_000_000 + '（按配置的货币计价）'),
-    ...warnings,
+    ...(interactive() ? [] : ['宿主每日 Token 硬上限 ' + (model.dailyTokens ?? '未设置') + '，每日费用上限 ' +
+      (model.dailyMicros === undefined ? '未设置' : model.dailyMicros / 1_000_000 + '（按配置的货币计价）')]),
+    ...warnings.map(message => interactive() ? warn('! ' + message) : message),
+    ...section('工具'),
     '已登记工具（授权另计） ' + (toolStatus.join('、') || '无'),
     '以上是当前终端配置。填写资源或边界不会接入工具、改变权限或设置账单限额。',
   ].join('\n')
@@ -112,7 +130,32 @@ async function consult(root: string, page: string, reg: Registry, draft: Partial
   }
 }
 
-export const interactive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY)
+type Step = { id: keyof Direction | 'clock' | 'workers' | 'tokens', title: string, question: string, help?: string }
+const examples: Partial<Record<keyof Direction, string>> = {
+  goal: '例如，帮助新用户更快完成第一次部署。',
+  resources: '例如，现有文档、测试环境和每周一小时答疑。',
+  feedback: '例如，每周收集一次新用户的试用反馈。',
+  boundaries: '例如，未经确认，不发布内容、不购买服务。',
+}
+
+function formatValue(id: Step['id'], value: string) {
+  if (id === 'clock') return describe(value)
+  if (id === 'workers') return value === '0' ? '暂停动态岗位' : '最多 ' + value + ' 个'
+  if (id === 'tokens' && value === 'off') return '关闭（off）'
+  return clean(value)
+}
+
+function funding({ model }: ReturnType<typeof catalog>, tokens: string) {
+  const caps = [
+    ...(tokens === 'off' ? [] : ['人工 ' + tokens + ' Token']),
+    ...(model.dailyTokens === undefined ? [] : ['宿主 ' + model.dailyTokens + ' Token']),
+    ...(model.dailyLimit === null ? [] : [model.dailyLimit + ' 次请求']),
+    ...(model.dailyMicros === undefined ? [] : ['费用 ' + model.dailyMicros / 1_000_000]),
+  ]
+  return caps.length ? '每日上限  ' + caps.join(' · ') : '没有设置每日上限，指挥官可用完账户余额。'
+}
+
+export { interactive }
 export function firstVisit(root: string, page: string) {
   const board = snapshot(root, page)
   return !board.direction && !board.paused && !board.seats.partner.session
@@ -144,116 +187,171 @@ export async function setup(root: string, page: string, mode?: string, shared?: 
   if (b.stopped) throw Error('组织已停止。请先确认是否要 resume，再运行 setup。')
   const original = settings(b)
   const draft: Partial<Direction> = limits ? { ...b.direction } : {}
-  const cancelled = '未更改方向和定时计划，也未调整预算。'
   const info = catalog(reg, b, Date.now(), 'partner')
-  if (quick || first || limits) {
-    console.log((first ? '第一次和伙伴约定工作方式' : limits ? '调整资源约定' : '快速引导') + '\n' + budgetSummary(info))
-    if (first || limits) {
-      for (const warning of info.warnings) console.log(warning)
-      if (reg.meter.dailyTokens !== undefined || reg.meter.dailyMicros !== undefined) console.log('宿主另有硬限，详见 status。')
-    }
-  } else console.log(readiness(root, b, reg))
-  console.log('回车沿用括号中的值，/quit 取消。本地填写不调用模型。请勿输入密钥、口令或私密材料。')
-  if (!limits) console.log('方向会由组织共享，启动后可能发送给模型。')
-  console.log('输入 ? 或 ? 加问题可咨询伙伴。会向模型发送目标、价值判断、资源用量、工具 ID 和本题问题，可能产生费用。')
-  const input = shared ?? terminalInput()
-  const { rl, lines } = input
-  async function ask(label: string, fallback = '', topic?: string) {
-    for (;;) {
-      rl.setPrompt(label + (fallback ? ' [' + fallback + ']' : '') + ' > ')
-      if (!input.closed) rl.prompt()
-      const line = await lines.next()
-      if (line.done || line.value.trim() === '/quit') return
-      const value = line.value.trim() || fallback
-      if (!value) console.log('请填写这一项。')
-      else if (value.length > 2048) console.log('请精简至 2048 字符以内。')
-      else if (containsCredential(value)) console.log('请移除密钥后再填写。')
-      else if (topic && line.value.trim() && /^[?？](?:\s|$)/.test(value)) {
-        console.log(await consult(root, page, reg, draft, topic, value.slice(1).trim()))
-      } else return value
+  if (mode === '--launch') {
+    const { model } = info
+    return [heading('启动后台'), block([
+      '伙伴报备  ' + describe(original.clock),
+      '岗位并发  最多 ' + info.parallelism.max + ' 个动态岗位',
+      funding(info, String(model.tokenTarget ?? 'off')),
+    ].join('\n')),
+      ...(existsSync(join(root, 'node_modules/@earendil-works/pi-agent-core/package.json')) ? [] : [warn('  本地 Pi 依赖缺失，请先检查 walle status。')]),
+      ...(model.status === 'ready' && process.env.WALLE_CHAT_KEY?.trim() ? [] : [warn('  请核对模型配置和密钥。')]),
+      ...(b.paused ? [warn('  组织仍在暂停中。')] : []),
+      ...(process.env.WALLE_SELF_EDIT === '1' ? [warn('  已允许修改宿主代码，请确认环境隔离与备份。')] : []),
+      ...(model.account?.waitingForFunds ? [warn('  等待充值，余额恢复后自动唤醒。')] : []),
+    ].join('\n')
+  }
+  const name = first ? '首次约定' : limits ? '资源设置' : quick ? '快速设置' : '工作约定'
+  const cancelled = '  ' + muted('已取消') + '  未更改任何约定。' + (first ? '运行 walle chat 可重新开始。' : '')
+  const steps: Step[] = []
+  const values: Partial<Record<Step['id'], string>> = {
+    clock: original.clock, tokens: String(original.operating?.dailyTokens ?? 'off'), workers: String(info.parallelism.max),
+  }
+  if (limits) {
+    steps.push({ id: 'tokens', title: '每日 Token 上限', question: '需要额外限制每天的模型用量吗？',
+      help: '输入正整数，或输入 off 关闭。达到上限或用量不明时暂停新请求。' })
+  } else {
+    for (const [id, title, question, fallback] of fields) {
+      values[id] = original.direction?.[id] ?? fallback
+      if ((quick || first) && fallback && id !== 'resources' && !(first && id === 'feedback')) {
+        draft[id] = values[id]
+      } else steps.push({ id, title, question, help: examples[id] })
     }
   }
+  if (limits || first) steps.push({ id: 'workers', title: '岗位并发', question: '最多允许几个动态岗位同时工作？',
+    help: '输入人数，指挥官在上限内安排。填 0 可暂停动态岗位。' +
+      (reg.maxWorkers === undefined ? '' : ' 宿主上限 ' + reg.maxWorkers + '。') })
+  if (!limits) steps.push({ id: 'clock', title: '每日报备', question: '每天几点让伙伴向你汇报？（UTC+8）',
+    help: [key('0', '关闭'), key('1', '09:00'), key('2', '18:30')].join('   ') + '\n也可以直接填 HH:mm，或用 off 关闭每日提醒。' })
+
+  const input = shared ?? terminalInput()
+  const { rl, lines } = input
+  const screen = wizardScreen()
+  let index = 0
+  let editing = false
+  let note = ''
   try {
-    for (const [field, label, prompt, fallback] of fields) {
-      if (limits) break
-      if ((quick || first) && fallback && field !== 'resources' && !(first && field === 'feedback')) {
-        draft[field] = original.direction?.[field] ?? fallback
+    for (;;) {
+      const step = steps[index]
+      const fallback = step && values[step.id]
+      const pageLines: string[] = []
+      if (step) {
+        pageLines.push(heading(name, index + 1, steps.length))
+        if (limits && !index) pageLines.push('  今日 ' + info.model.meter.tokens + ' Token  ·  动态岗位并发上限 ' + info.parallelism.max + '\n')
+        pageLines.push(block([
+          bold(step.title) + '  ' + (fallback ? muted('可沿用') : warn('必填')),
+          step.question,
+          ...(step.help ? [step.id === 'clock' ? step.help : muted(step.help)] : []),
+          ...(fallback ? ['', '回车沿用  ' + accent(formatValue(step.id, fallback))] : []),
+        ].join('\n')))
+        if (!index && !editing) pageLines.push('\n  本地填写免费。请勿输入密钥或私密材料。' + (limits ? '' : '\n  约定由组织共享，工作时可能发送给模型。'))
+        const back = editing ? key('/back', '返回核对') : index ? key('/back', '上一步') : key('回车', '下一步')
+        pageLines.push('', '  ' + [back, key('/status', '用量'), key('/quit', '取消')].join('   '),
+          '  ' + key('?', '咨询伙伴（可能计费）') + muted('  可追加问题'),
+          '  ' + muted('咨询会发送目标、价值判断、用量、工具 ID 和本题。'))
+      } else {
+        const current = catalog(reg, snapshot(root, page), Date.now(), 'partner')
+        pageLines.push(heading('核对' + (limits ? '资源设置' : '工作约定')),
+          block(steps.map(({ id, title }, i) => key(String(i + 1), id === 'boundaries' ? '硬性边界' : title) + '  ' + bold(formatValue(id, values[id]!))).join('\n')))
+        if (quick || first) {
+          const skipped = fields.filter(([id]) => !steps.some(s => s.id === id))
+          pageLines.push('', '  ' + muted('其他约定 · 沿用已有值或默认值'),
+            ...skipped.map(([id, title]) => '  ' + muted(title + '  ' + clean(draft[id]!))))
+        }
+        const meter = current.model.meter
+        if (values.tokens !== 'off' && (meter.unknown || meter.tokens >= Number(values.tokens))) {
+          pageLines.push(warn('  今日已记录 ' + meter.tokens + ' Token，用量不明 ' + meter.unknown + ' 次。此设置将暂停新请求。'))
+        }
+        pageLines.push('', warn(limits ? '  调整后可能立即恢复调用，在途请求继续结算。' : '  保存后通知伙伴。若后台正在运行，可能立即计费。'))
+        if (first || limits) pageLines.push('  ' + funding(current, values.tokens!))
+        if (reg.balance && first) pageLines.push('  余额耗尽后看门狗会继续运行，充值后自动唤醒。')
+        pageLines.push('', '  ' + key('1–' + steps.length, '修改') + '   ' + key('Y', '保存') + '   ' + key('N / 回车', '不保存'))
+      }
+      if (note) pageLines.push('', block(note))
+      screen.show(pageLines.join('\n') + (step ? '\n' : ''))
+      note = ''
+      if (!input.closed && interactive()) {
+        rl.setPrompt(prompt(step ? step.id === 'clock' ? '选择或输入时间' : '你的回答' : '请选择'))
+        rl.prompt()
+      }
+      const line = await lines.next()
+      if (line.done) {
+        if (interactive()) console.log()
+        return cancelled
+      }
+      const answer = line.value.trim()
+      if (answer === '/quit') return cancelled
+      if (answer === '/back') {
+        if (editing) { editing = false; index = steps.length }
+        else if (index > 0) index--
+        else note = warn('已经是第一项了。')
         continue
       }
-      const value = await ask(label + ' · ' + prompt, original.direction?.[field] ?? fallback, label)
-      if (value === undefined) return cancelled
-      draft[field] = value
-    }
-    let operating = original.operating
-    if (limits || first) {
-      if (limits) {
-        console.log('仅在你需要额外限制时设置每日 Token 预算。off 关闭这项限制，宿主硬限另计。')
-        console.log('设置后，已记录用量达标或用量不明时暂停新请求，在途请求仍会结算。')
-      } else {
-        console.log('默认不设每日 Token 或请求次数上限。资金安排由指挥官决定，后台可能用完账户余额。')
-        if (reg.balance) console.log('余额耗尽后看门狗继续运行，确认资金恢复后自动唤醒。')
+      if (answer === '/status') {
+        const current = catalog(reg, snapshot(root, page), Date.now(), 'partner')
+        note = ['当前用量 · 本地记录', usagePanel(current), ...(current.model.account ? [balanceText(current.model.account)] : []),
+          ...current.warnings.map(warn)].join('\n')
+        continue
       }
-      const amount = async (label: string, fallback: string, workers = false) => {
-        for (;;) {
-          const value = await ask(label, fallback, label)
-          if (value === undefined) return
-          if (!workers && value === 'off') return 'off'
-          const n = Number(value)
-          if (/^\d+$/.test(value) && Number.isSafeInteger(n) && (workers || n > 0)) {
-            if (!workers || reg.maxWorkers === undefined || n <= reg.maxWorkers) return n
-            console.log('宿主另设并发硬上限 ' + reg.maxWorkers + '，请先核对 walle config。')
-          } else console.log(workers ? '请填非负整数。' : '请填正整数或 off。')
+      if (!step) {
+        if (/^(y|yes|确认)$/i.test(answer)) break
+        if (/^(n|no|取消)?$/i.test(answer)) return cancelled
+        if (/^[1-9]$/.test(answer) && +answer <= steps.length) {
+          index = +answer - 1
+          editing = true
+        } else note = warn('请输入 1 到 ' + steps.length + ' 修改，Y 保存，或 N 取消。')
+        continue
+      }
+      let value = answer || fallback
+      if (!value) note = warn('请填写' + step.title + '，写一句话即可。')
+      else if (value.length > 2048) note = warn('请精简至 2048 字符以内。')
+      else if (containsCredential(value)) note = warn('请移除密钥后再填写。')
+      else if (/^[?？](?:\s|$)/.test(answer)) {
+        console.log('  正在咨询伙伴…')
+        note = clean(await consult(root, page, reg, draft, step.title, answer.slice(1).trim()))
+      } else if (step.id === 'clock') {
+        if (/^[012]$/.test(value)) value = ['off', '09:00', '18:30'][+value]
+        if (value !== 'off') {
+          try { nextDaily(value, Date.now()) } catch { note = warn('请填写 00:00 到 23:59 或 off。') }
         }
-      }
-      const tokens = limits
-        ? await amount('可选的每日 Token 上限，填正整数或 off', String(operating?.dailyTokens ?? 'off'))
-        : operating?.dailyTokens ?? 'off'
-      if (tokens === undefined) return cancelled
-      const workers = await amount('动态岗位最多同时工作几个？指挥官决定实际并发，0 暂停动态岗位', String(info.parallelism.max), true)
-      if (typeof workers !== 'number') return cancelled
-      operating = { dailyTokens: tokens === 'off' ? undefined : tokens, maxWorkers: workers }
-      const current = catalog(reg, snapshot(root, page), Date.now(), 'partner').model.meter
-      if (tokens !== 'off' && (current.unknown || current.tokens >= tokens)) {
-        console.log('注意，今日已记录 ' + current.tokens + ' Token，用量不明 ' + current.unknown + ' 次。按此预算将暂停新请求。')
-      }
+      } else if (step.id === 'workers' || step.id === 'tokens') {
+        const workers = step.id === 'workers'
+        if (workers || value !== 'off') {
+          if (!/^\d+$/.test(value) || !Number.isSafeInteger(+value) || (!workers && +value === 0)) {
+            note = warn(workers ? '请填非负整数。' : '请填正整数或 off。')
+          } else if (workers && reg.maxWorkers !== undefined && +value > reg.maxWorkers) {
+            note = warn('宿主另设并发硬上限 ' + reg.maxWorkers + '，请先核对 walle config。')
+          } else value = String(+value)
+        }
+      } else draft[step.id] = value
+      if (note) continue
+      values[step.id] = value
+      index = editing ? steps.length : index + 1
+      editing = false
     }
-    let clock = original.clock
-    while (!limits) {
-      const value = await ask('每天何时唤醒伙伴报备？填 HH:mm（UTC+8），off 关闭', original.clock, '报备时间')
-      if (value === undefined) return cancelled
-      if (value !== 'off') {
-        try { nextDaily(value, Date.now()) } catch { console.log('请填写 00:00 到 23:59 或 off。'); continue }
-      }
-      clock = value
-      break
-    }
-    console.log('\n请核对本次约定')
-    if (operating) console.log('动态岗位并发上限 ' + operating.maxWorkers +
-      (limits || operating.dailyTokens !== undefined ? '，人工 Token 日限 ' + (operating.dailyTokens ?? '关闭') : ''))
+
+    const clock = values.clock!
+    const operating = { dailyTokens: values.tokens === 'off' ? undefined : Number(values.tokens), maxWorkers: Number(values.workers) }
     if (limits) {
-      const answer = await ask('保存预算和并发上限？后台可能立即恢复模型调用。输入 y 或 确认', 'n')
-      if (!answer || !/^(y|yes|确认)$/i.test(answer)) return cancelled
       transact(root, page, board => {
         if (board.stopped || JSON.stringify(settings(board)) !== JSON.stringify(original)) throw Error('工作约定已变更，请重新核对。')
         board.operating = operating
       })
       return '已保存。下次调度生效，已发出的请求继续结算。'
     }
-    for (const [field, label] of fields) console.log(label + ' · ' + draft[field])
-    console.log('伙伴报备 · ' + describe(clock) + '，在本地 reports 查看。提醒需要看门狗运行，生成报告需要模型和可用额度。')
-    const answer = await ask('保存并通知伙伴？若工作进程已运行，可能立即消耗额度。输入 y 或 确认', 'n')
-    if (!answer || !/^(y|yes|确认)$/i.test(answer)) return cancelled
     const saved = transact(root, page, board => {
       const changed = save(board, original, draft as Direction, clock, Date.now())
       if (first) board.operating = operating
       return changed || first
     })
-    if (quick || first || shared) return saved ? '已保存，伙伴将在工作进程启动后接手。' : '约定没有变化，未重复提醒。'
+    if (quick || first || shared) return saved ? '  ' + success('✓ 已保存') + '  伙伴将在工作进程启动后接手。' : '约定没有变化，未重复提醒。'
     const next = process.execArgv.some(arg => arg.startsWith('--env-file'))
       ? '请继续用相同的 --env-file 配置运行 walle.ts setup --check 和 guard.mjs --work --once，命令见 README 的 VPS 首次部署。'
       : '运行 node walle.ts setup --check 查看准备情况。配置完成后可用 node guard.mjs --work --once 试跑一批。'
     return (saved ? '已保存，伙伴收到待处理提醒。' : '约定没有变化，未重复提醒。') + '\n' + next
   } finally {
+    screen.close()
     if (!shared) rl.close()
   }
 }

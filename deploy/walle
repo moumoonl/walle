@@ -4,8 +4,18 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 if (( EUID != 0 )); then exec sudo /usr/local/bin/walle "$@"; fi
 base=/home/walle
 envfile=$base/walle.env
+cyan='' reset='' yellow=''
+if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
+  cyan=$'\033[1;36m'; yellow=$'\033[33m'; reset=$'\033[0m'
+fi
+confirm_action() {
+  local answer
+  printf '\n  %s[Y]%s %s    %s[N / 回车]%s %s\n' "$cyan" "$reset" "$1" "$cyan" "$reset" "$2"
+  read -r -p '  › 请选择  ' answer || return 1
+  [[ $answer == y || $answer == Y || $answer == 确认 ]]
+}
 as_team() {
-  runuser -u walle -- env -i HOME="$base" PATH="$base/.local/bin:/usr/bin:/bin" LANG=C.UTF-8 TERM="${TERM:-dumb}" "$@" 9>&-
+  runuser -u walle -- env -i HOME="$base" PATH="$base/.local/bin:/usr/bin:/bin" LANG=C.UTF-8 NO_COLOR="${NO_COLOR:-}" TERM="${TERM:-dumb}" "$@" 9>&-
 }
 cli() {
   as_team "$base/.local/bin/node" --env-file="$envfile" "$base/team/walle.ts" "$@"
@@ -34,7 +44,7 @@ channel_cli() {
   as_team "$base/.local/bin/node" --env-file="$base/feishu.env" "$base/team/communication/main.ts" "$@"
 }
 channel() {
-  local unit=walle-channel.service confirm
+  local unit=walle-channel.service
   case ${1:-status} in
     setup)
       as_team /bin/bash "$base/team/communication/configure.sh"
@@ -51,8 +61,8 @@ channel() {
       systemctl is-active --quiet "$unit" || { echo '请先运行 walle channel setup 或 walle channel start。'; return 1; }
       channel_cli "$1" ;;
     unpair)
-      read -r -p '解绑并清空待发送消息？已交给平台的消息无法撤回 [y/N] > ' confirm
-      if [[ $confirm == y || $confirm == Y || $confirm == 确认 ]]; then
+      echo '  解绑会清空待发送消息。已交给平台的消息无法撤回。'
+      if confirm_action '解绑飞书' '保留绑定'; then
         systemctl disable --now "$unit"
         as_team "$base/.local/bin/node" "$base/team/communication/main.ts" unpair
       fi ;;
@@ -62,13 +72,30 @@ channel() {
   esac
 }
 help_text() {
-  echo '首次使用    walle config 配置 DeepSeek → walle chat 约定目标并启动'
-  echo '日常对话    walle chat 对话 · direction 方向 · setup 更新约定 · limits 调整并发和可选人工上限'
-  echo '了解进度    walle status 服务与今日用量 · board 看板 · agents 岗位 · reports 报告 · learning 经验'
-  echo '资金情况    walle balance 刷新余额、日均消耗和预计可用天数'
-  echo '核对消耗    walle usage 用量明细 · resources 资源和额度 · ledger 账本'
-  echo '管理服务    walle logs 日志 · stop 停止本次运行 · start 启动 · pause 暂停工作 · resume 恢复'
-  echo '飞书私聊    walle channel setup 配置 · channel status 查看 · channel logs 日志'
+  printf '\n  %sWALLE%s  /  常用命令\n' "$cyan" "$reset"
+  printf '\n  %s开始使用%s\n' "$cyan" "$reset"
+  echo '  walle config         配置 DeepSeek 密钥'
+  echo '  walle chat           首次约定目标，之后直接和伙伴对话'
+  echo '  walle channel setup  接入飞书私聊'
+  printf '\n  %s工作与资源%s\n' "$cyan" "$reset"
+  echo '  walle status         运行状态、模型配置与用量'
+  echo '  walle balance        实时余额、日均消耗与预计可用天数'
+  echo '  walle setup          修改目标与报备计划'
+  echo '  walle limits         调整并发和可选的 Token 上限'
+  echo '  walle board          共享看板'
+  echo '  walle reports        伙伴报告'
+  echo '  walle agents         岗位状态'
+  echo '  walle direction      长期约定'
+  echo '  walle learning       经验和制度'
+  echo '  walle usage          用量明细'
+  echo '  walle resources      资源和额度'
+  echo '  walle ledger         资源账本'
+  printf '\n  %s管理服务%s\n' "$cyan" "$reset"
+  echo '  walle logs           查看日志'
+  echo '  walle start / stop   启动 / 停止本次运行'
+  echo '  walle pause / resume 暂停 / 恢复工作'
+  echo '  walle channel status 飞书连接状态'
+  echo '  walle channel logs   飞书日志'
 }
 require_config() {
   [[ -f $envfile ]] || { echo '请先运行 walle config 配置模型。' >&2; exit 1; }
@@ -84,20 +111,20 @@ verify_service() {
 }
 open_chat() {
   require_config
-  local direction confirm
+  local direction
   lock_config
   direction=$(cli direction)
   if [[ $direction == null ]]; then
     cli setup --first
     direction=$(cli direction)
-    if [[ $direction == null ]]; then echo '尚未约定目标。随时运行 walle chat 继续。'; return; fi
+    if [[ $direction == null ]]; then return; fi
   fi
   if ! running; then
-    cli setup --check
-    echo '后台会向模型发送工作上下文并可能持续产生费用。退出对话不会停止工作。'
-    if ! read -r -p '现在启动后台并开启开机自启？[y/N] > ' confirm ||
-       [[ $confirm != y && $confirm != Y && $confirm != 确认 ]]; then
-      echo '约定已保留，服务未启动。下次用 walle chat 继续，或用 walle limits 调整预算。'
+    cli setup --launch
+    printf '\n  %s后台会向模型发送工作上下文，可能持续计费。%s\n' "$yellow" "$reset"
+    echo '  退出对话后仍会工作。运行 walle stop 可停止本次运行。'
+    if ! confirm_action '启动并开机自启' '暂不启动'; then
+      echo '  约定已保存，后台未启动。下次运行 walle chat 继续。'
       return
     fi
     systemctl enable --now walle.service
